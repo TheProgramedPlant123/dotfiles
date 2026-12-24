@@ -4,8 +4,9 @@ My Arch Linux + Hyprland setup, built around an Apple-style "liquid glass" look:
 frosted, blurred panels with a bright rim on top, white icons, and color only
 where it means something (battery warnings, toggles).
 
-Started from [ViegPhunt's Dotfiles](https://github.com/ViegPhunt/Dotfiles) (MIT)
-and changed a lot from there.
+This setup is built on top of
+**[ViegPhunt's Dotfiles](https://github.com/ViegPhunt/Dotfiles)** by Viet Phung.
+Big thanks to them for the starting point. See [Credits](#credits) below.
 
 ## What's in here
 
@@ -100,6 +101,24 @@ and changed a lot from there.
 
 4. Log out and back in to Hyprland.
 
+## Credits
+
+- **[ViegPhunt](https://github.com/ViegPhunt) (Viet Phung)**: the original
+  [Dotfiles](https://github.com/ViegPhunt/Dotfiles) this repo is forked from.
+  The base Hyprland, rofi, ghostty, neovim, zsh / oh-my-posh, tmux and color
+  setup, the scripts in `.config/viegphunt/` and the original wlogout icons
+  are theirs. Their full commit history is kept in this repo.
+- **[cava](https://github.com/karlstav/cava)** by Karl Stavestrand: the shaders
+  and themes in `.config/cava/` ship with cava. The Orion shaders are by
+  rezky_nightky (credited inside each file). License:
+  [`.config/cava/LICENSE-cava`](.config/cava/LICENSE-cava).
+- **[Waybar](https://github.com/Alexays/Waybar)**: `waybar_cffi_module.h` in
+  `.config/waybar/wsbubble/` is Waybar's plug-in header. License:
+  [`.config/waybar/wsbubble/LICENSE-waybar`](.config/waybar/wsbubble/LICENSE-waybar).
+
 ## License
 
-MIT. See [LICENSE](LICENSE). The original copyright belongs to ViegPhunt.
+MIT. See [LICENSE](LICENSE). The original work is © 2025 ViegPhunt and my
+changes are © 2026 Cristian saputo. Both are under the same MIT license.
+Parts copied from other projects keep their own licenses, listed in
+[Credits](#credits).
