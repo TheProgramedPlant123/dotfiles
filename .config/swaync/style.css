@@ -1,227 +1,313 @@
-@import url("../colors/colors.css");
+/* Catppuccin Mocha, to match Waybar and the dashboard.
+   opacity.css (rewritten by ~/.config/hypr/scripts/opacity.sh) is still
+   imported, but the "liquid glass" rules below set their own light tint
+   so the panel stays see-through like the bar. Hyprland blurs behind it. */
+@import url("opacity.css");
+
+@define-color base     #1e1e2e;
+@define-color surface0 #313244;
+@define-color surface1 #45475a;
+@define-color overlay0 #6c7086;
+@define-color text     #cdd6f4;
+@define-color subtext  #a6adc8;
+@define-color pink     #f5c2e7;
+@define-color peach    #fab387;
+@define-color rosewater #f5e0dc;
+@define-color red      #f38ba8;
+/* Apple's system colors (dark mode), for the few things that get color */
+@define-color appleblue  #0a84ff;
+@define-color applegreen #30d158;
+@define-color applered   #ff453a;
 
 * {
     outline: none;
-    font-family: "Segoe UI Variable Static Text";
-    font-size: 18px;
+    font-family: "JetBrainsMono Nerd Font";
+    font-size: 13px;
     text-shadow: none;
-    color: @foreground;
+    color: rgba(255, 255, 255, 0.92);
     background-color: transparent;
     background: transparent;
 }
 
+/* The panel: a big sheet of "liquid glass" (Apple style), like the bar.
+   A bit darker than the bar so text stays readable over busy windows:
+   Apple does the same for big panels. Bright rim on top, softer on the
+   bottom, faint inner glow for thick-looking edges. */
 .control-center {
-    background-color: alpha(@background, 0.8);
-    box-shadow: 0 0 10px 0 rgba(0, 0, 0, 0.65);
+    backdrop-filter: blur(20px);   /* GTK4: ask Hyprland to blur behind the panel */
+    background-color: rgba(22, 22, 26, 0.50);
+    background-image: linear-gradient(to bottom,
+        rgba(255, 255, 255, 0.12),
+        rgba(255, 255, 255, 0.02) 25%,
+        rgba(255, 255, 255, 0.00) 80%,
+        rgba(255, 255, 255, 0.05));
+    border: 1px solid;
+    border-color: rgba(255, 255, 255, 0.45)
+                  rgba(255, 255, 255, 0.18)
+                  rgba(255, 255, 255, 0.25);
+    border-radius: 24px;
+    box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.30),
+                inset 0 -1px 2px rgba(255, 255, 255, 0.08),
+                inset 0 0 12px rgba(255, 255, 255, 0.06);
     padding: 5px;
 }
 
+/* Cards (notifications + music player): smaller glass plates on the panel.
+   (Pop-up notifications use this too, so they're a bit darker to stay readable.) */
+.notification-row .notification-background .notification,
+.widget-mpris .widget-mpris-player {
+    background-color: rgba(22, 22, 26, 0.45);
+    background-image: linear-gradient(to bottom,
+        rgba(255, 255, 255, 0.14),
+        rgba(255, 255, 255, 0.03));
+    border: 1px solid;
+    border-color: rgba(255, 255, 255, 0.45)
+                  rgba(255, 255, 255, 0.18)
+                  rgba(255, 255, 255, 0.25);
+    border-radius: 20px;
+    box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.30),
+                inset 0 0 8px rgba(255, 255, 255, 0.05);
+}
+/* Pop-up notifications: ask Hyprland to blur behind them too */
+.floating-notifications .notification-row .notification-background .notification {
+    backdrop-filter: blur(20px);
+}
+.control-center .notification-row .notification-background .notification {
+    background-color: rgba(255, 255, 255, 0.06);
+}
 .control-center .notification-row .notification-background {
-    border-radius: 15px;
+    border-radius: 20px;
     margin-top: 5px;
 }
-
-.notification {
-    background-color: alpha(@background, 0.8);
+.notification.critical {
+    border-color: @applered;
 }
 
-.notification > *:last-child > *  {
+.notification > *:last-child > * {
     margin: 5px;
 }
-
-.summary { font-size: 1.1rem; }
-.time { font-size: 0.8rem; }
-.body { font-size: 1rem; }
-
 .notification-content {
-    padding: 15px 10px 10px 20px;
+    padding: 10px 10px 10px 14px;
 }
+.summary { font-size: 14px; font-weight: bold; color: #ffffff; }
+.time    { font-size: 11px; color: rgba(255, 255, 255, 0.50); }
+.body    { font-size: 13px; color: rgba(255, 255, 255, 0.72); }
 
 .notification-action > button {
     padding: unset;
     margin: unset;
 }
 .notification-action > label {
-    font-size: 1rem;
+    font-size: 13px;
     font-weight: normal;
 }
 
-.notification.critical {
-    background-color: alpha(#e64553, 0.5);
-    box-shadow: 0 0 5px 0 rgba(0, 0, 0, 0.65);
-}
-.notification.low,
-.notification.normal  {
-    background-color: alpha(@background, 0.5);
-    box-shadow: 0 0 5px 0 rgba(0, 0, 0, 0.65);
-}
-
 .close-button {
-    background-color: alpha(@gray, 0.8);
-    box-shadow: 0 0 3px 0 rgba(0, 0, 0, 0.35);
+    background-color: rgba(255, 255, 255, 0.12);
+    box-shadow: none;
+    border-radius: 100px;
 }
 .close-button:hover {
-    background-color: alpha(@red, 0.8);
+    background-color: @applered;
 }
 
 .notification-group-header,
 .notification-group-icon {
-    font-size: 0.9rem;
+    font-size: 12px;
+    color: rgba(255, 255, 255, 0.72);
 }
-
 .notification-group-collapse-button,
 .notification-group-close-all-button {
-    box-shadow: 0 0 3px 0 rgba(0, 0, 0, 0.35);
-    background-color: @gray;
+    background-color: rgba(255, 255, 255, 0.12);
+    box-shadow: none;
+    border-radius: 100px;
 }
-
 .notification-group-collapse-button:hover {
-    background-color: alpha(@blue, 0.8);
+    background-color: rgba(255, 255, 255, 0.25);
 }
 .notification-group-close-all-button:hover {
-    background-color: alpha(@red, 0.8);
+    background-color: @applered;
 }
 
-trough highlight {
-    background: @blue;
-}
+/* Sliders: Apple style, a white fill in a frosted track with a white knob */
 scale trough {
-    margin: 0rem 1rem;
-    background-color: @gray;
-    min-height: 8px;
+    margin: 0 1rem;
+    background-color: rgba(255, 255, 255, 0.15);
+    border-radius: 100px;
+    min-height: 6px;
     min-width: 70px;
 }
-slider {
-    background-color: @foreground;
+trough highlight {
+    background: rgba(255, 255, 255, 0.90);
+    border-radius: 100px;
+}
+scale slider {
+    background-color: #ffffff;
+    border-radius: 100px;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+/* Scrollbars: thin and quiet */
+scrollbar {
+    background: transparent;
+    border: none;
+}
+scrollbar slider {
+    background-color: alpha(@overlay0, 0.5);
+    border-radius: 100px;
+    min-width: 4px;
 }
 tooltip {
-    background-color: @gray;
+    background-color: rgba(22, 22, 26, 0.92);
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    border-radius: 10px;
 }
 
 /*** Widgets ***/
 /* Buttons widget */
 .widget-buttons-grid {
-    font-size: 1rem;
-    padding: 20px 20px 10px;
+    padding: 14px 14px 6px;
     margin: unset;
 }
 .widget-buttons-grid > flowbox > flowboxchild > button {
-    background: @gray;
-    box-shadow: 0px 0px 10px alpha(@background, 0.8);
-    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.10);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+    border-radius: 16px;
     min-width: 60px;
     min-height: 30px;
     padding: 6px;
-    margin: 0 3px 0;
-    transition: all .5s ease;
+    margin: 0 3px;
+    transition: all .2s ease;
+}
+.widget-buttons-grid > flowbox > flowboxchild > button label {
+    font-size: 16px;
 }
 .widget-buttons-grid > flowbox > flowboxchild > button:hover {
-    background: @select;
+    background: rgba(255, 255, 255, 0.18);
 }
+/* Turned-on toggles: Apple blue, like Control Center on a Mac or iPhone */
 .widget-buttons-grid > flowbox > flowboxchild > button.toggle:checked {
-    background: @blue;
+    background: @appleblue;
+    border-color: rgba(255, 255, 255, 0.30);
 }
-.widget-buttons-grid > flowbox > flowboxchild > button.toggle:checked:hover {
-    background: alpha(@blue, 0.8);
+.widget-buttons-grid > flowbox > flowboxchild > button.toggle:checked label {
+    color: #ffffff;
+}
+/* Wi-Fi + its dropdown arrow (the 1st and 2nd buttons) look like one split button */
+.widget-buttons-grid > flowbox > flowboxchild:nth-child(1) > button {
+    border-radius: 16px 0 0 16px;
+    margin-right: 0;
+    min-width: 40px;
+}
+.widget-buttons-grid > flowbox > flowboxchild:nth-child(2) > button {
+    border-radius: 0 16px 16px 0;
+    margin-left: 1px;
+    min-width: 12px;
+    padding: 6px 0;
 }
 
-/* Mpris widget */
-@define-color mpris-album-art-overlay rgba(0, 0, 0, 0.55);
-@define-color mpris-button-hover rgba(0, 0, 0, 0.5);
-
+/* Mpris widget: the album art shows through, darkened so the text stays readable */
+.widget-mpris .widget-mpris-player .mpris-overlay {
+    background-color: rgba(22, 22, 26, 0.50);
+    border-radius: 20px;
+    padding: 12px;
+    margin: 0;
+}
+.widget-mpris .widget-mpris-player .mpris-overlay > box > button:hover {
+    background-color: rgba(255, 255, 255, 0.18);
+}
 .widget-mpris .widget-mpris-player {
-    padding: 16px;
-    margin: 16px 20px;
-    background-color: @mpris-album-art-overlay;
-    border-radius: 12px;
-    box-shadow: 0px 0px 10px rgba(0, 0, 0, 0.65);
+    padding: 0;
+    margin: 10px 14px;
+}
+.widget-mpris .widget-mpris-player .mpris-background {
+    border-radius: 20px;
 }
 .widget-mpris .widget-mpris-player .widget-mpris-album-art {
     border-radius: 12px;
-    box-shadow: 0px 0px 10px rgba(0, 0, 0, 0.65);
+    box-shadow: none;
 }
 .widget-mpris .widget-mpris-player .widget-mpris-title {
     font-weight: bold;
-    font-size: 1.2rem;
-    margin: 0px 8px 8px 8px;
+    font-size: 14px;
+    color: #ffffff;
+    margin: 0 8px 6px 8px;
 }
 .widget-mpris .widget-mpris-player .widget-mpris-subtitle {
-    font-size: 1rem;
+    font-size: 13px;
+    color: rgba(255, 255, 255, 0.72);
 }
-.widget-mpris .widget-mpris-player > box > button:hover {
-    background-color: @mpris-button-hover;
-}
+.widget-mpris .widget-mpris-player > box > button:hover,
 .widget-mpris > box > button:hover {
-    background: alpha(@select, 0.6);
+    background-color: rgba(255, 255, 255, 0.18);
 }
 
 /* Volume widget */
 .widget-volume {
     padding: 6px 5px 5px 5px;
     margin: unset;
-    font-size: 1.3rem;
+    font-size: 16px;
 }
 .widget-volume > box > button {
     border: none;
 }
 .per-app-volume {
     padding: 4px 8px 8px 8px;
-    margin: 0px 8px 8px 8px;
+    margin: 0 8px 8px 8px;
 }
 
 /* Backlight widget */
 .widget-backlight {
     padding: 0 0 3px 16px;
     margin: unset;
-    font-size: 1.1rem;
+    font-size: 15px;
 }
 
 /* DND widget */
 .widget-dnd {
     font-weight: bold;
     margin: unset;
-    padding: 20px 15px 15px 15px;
+    padding: 14px 15px 10px 15px;
 }
 .widget-dnd > switch {
     font-size: initial;
     border-radius: 100px;
-    background: @yellow;
+    background: rgba(255, 255, 255, 0.15);
     border: none;
     box-shadow: none;
     padding: 3px;
 }
+/* Do Not Disturb switch: Apple green when on, white knob */
 .widget-dnd > switch:checked {
-    background: @green;
+    background: @applegreen;
 }
 .widget-dnd > switch slider {
-    background: @background;
-    border-radius: 12px;
-    min-width: 18px;
-    min-height: 18px;
+    background: #ffffff;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+    border-radius: 100px;
+    min-width: 16px;
+    min-height: 16px;
 }
 
 /* Title widget */
 .widget-title {
-    padding: unset;
     margin: unset;
     font-weight: bold;
-    padding: 15px;
+    padding: 12px 15px;
 }
 .widget-title > label {
-    font-size: 1.5rem;
+    font-size: 16px;
+    color: #ffffff;
 }
 .widget-title > button {
-    padding:unset;
-    margin:unset;
-    text-shadow: none;
-    background: #e64553;
+    margin: unset;
+    background: rgba(255, 255, 255, 0.12);
     border: none;
     box-shadow: none;
     border-radius: 100px;
-    padding:0px 6px;
-    transition: all .7s ease;
+    padding: 0 6px;
+    transition: all .2s ease;
 }
 .widget-title > button:hover {
-    background: alpha(@red, 0.8);
-    box-shadow: 0 0 10px 0 rgba(0, 0, 0, 0.65);
+    background: @applered;
 }

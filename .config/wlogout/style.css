@@ -1,68 +1,72 @@
-/* @import "$HOME/.config/colors/colors.css" */
-@import "../colors/colors.css";
-
-@keyframes glowing {
-    0% {
-        box-shadow: 0 0 30px @pink;
-    }
-    20% {
-        box-shadow: 0 0 30px @pink;
-    }
-    80% {
-        box-shadow: 0 0 30px @foreground;
-    }
-    100% {
-        box-shadow: 0 0 30px @blue;
-    }
-}
+/* Power menu, "liquid glass" (Apple style) to match the bar, dock and
+   notification center. Hyprland blurs the whole screen behind it. */
 
 * {
     background-image: none;
     font-family: "JetBrainsMono Nerd Font";
-    transition: 20ms;
+    transition: 200ms ease;
 }
 
+/* The whole screen behind the buttons: blurred by Hyprland, lightly dimmed */
 window {
-    background: rgba(0, 0, 0, 0.3);
+    background: rgba(0, 0, 0, 0.25);
     font-size: 0px;
 }
 
+/* Each button is a thick pane of glass: almost clear, a bright rim on top,
+   a softer one on the bottom, and a faint inner glow around the edges.
+   The margin spaces them apart and keeps them square-ish. */
 button {
-    background: transparent;
+    margin: 75px 15px;
+    background-color: rgba(255, 255, 255, 0.07);
     outline-style: none;
-    border: none;
-    border-width: 0px;
+    border: 1px solid;
+    border-color: rgba(255, 255, 255, 0.50)
+                  rgba(255, 255, 255, 0.20)
+                  rgba(255, 255, 255, 0.28);
     background-repeat: no-repeat;
     background-position: center;
-    background-size: 50%;
-    border-radius: 60px;
-    box-shadow: none;
+    background-size: 38%;
+    border-radius: 40px;
+    box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.30),
+                inset 0 -1px 2px rgba(255, 255, 255, 0.10),
+                inset 0 0 18px rgba(255, 255, 255, 0.08);
     text-shadow: none;
-    animation: gradient_f 10s ease-in infinite;
 }
 
-button:hover {
-    background-size: 60%;
-    animation: glowing 1s infinite alternate;
+/* Hover / keyboard focus: the glass brightens, the icon grows a little,
+   and a soft white glow lifts it off the screen (no color pulsing) */
+button:hover,
+button:focus {
+    background-color: rgba(255, 255, 255, 0.16);
+    border-color: rgba(255, 255, 255, 0.70)
+                  rgba(255, 255, 255, 0.30)
+                  rgba(255, 255, 255, 0.40);
+    background-size: 42%;
+    box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.45),
+                inset 0 -1px 2px rgba(255, 255, 255, 0.15),
+                inset 0 0 24px rgba(255, 255, 255, 0.12),
+                0 0 28px rgba(255, 255, 255, 0.18);
     outline-style: none;
 }
 
+/* White icons (made from the original blue ones, which are still in icons/) */
 #lock {
-    background-image: image(url("./icons/lock.png"));
+    background-image: image(url("/home/cristian/.config/wlogout/icons-white/lock.png"));
 }
 
 #suspend {
-    background-image: image(url("./icons/suspend.png"));
+    background-image: image(url("/home/cristian/.config/wlogout/icons-white/suspend.png"));
 }
 
 #shutdown {
-    background-image: image(url("./icons/shutdown.png"));
+    background-image: image(url("/home/cristian/.config/wlogout/icons-white/shutdown.png"));
 }
 
 #reboot {
-    background-image: image(url("./icons/reboot.png"));
+    background-image: image(url("/home/cristian/.config/wlogout/icons-white/reboot.png"));
 }
 
 #logout {
-    background-image: image(url("./icons/logout.png"));
+    background-image: image(url("/home/cristian/.config/wlogout/icons-white/logout.png"));
 }

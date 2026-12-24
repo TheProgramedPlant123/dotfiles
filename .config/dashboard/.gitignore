@@ -1,0 +1,9 @@
+# Python virtual environment and caches (recreate with the steps in README.md)
+.venv/
+__pycache__/
+# Written by media.py each time the dashboard starts
+cava.conf
+# Local backups
+*.bak*
+# Which panels are folded (written by app.py)
+state.json

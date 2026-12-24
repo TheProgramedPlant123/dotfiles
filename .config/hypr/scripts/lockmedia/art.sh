@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Lock-screen images. Prints the path of an image for the current song.
+#   art.sh      the cover art
+#   art.sh bg   the cover cut to the card's shape, blurred and darkened (card background)
+# Covers from the internet (e.g. Spotify) are downloaded once and kept in ~/.cache/lockmedia.
+DIR="$HOME/.config/hypr/scripts/lockmedia"
+CACHE="$HOME/.cache/lockmedia"; mkdir -p "$CACHE"
+BLUR=5   # how blurred the card background is (higher = blurrier)
+
+url=$(playerctl metadata mpris:artUrl 2>/dev/null)
+cover=""
+case "$url" in
+    file://*) cover="${url#file://}" ;;
+    http*)
+        cover="$CACHE/$(printf '%s' "$url" | md5sum | cut -c1-16).jpg"
+        [ -s "$cover" ] || curl -sfL --max-time 2 -o "$cover" "$url" || cover="" ;;
+esac
+[ -n "$cover" ] && [ -s "$cover" ] || cover=""
+
+if [ "$1" = "bg" ]; then
+    [ -n "$cover" ] || { echo "$DIR/no-art-bg.png"; exit 0; }
+    bg="$CACHE/$(printf '%s' "$cover" | md5sum | cut -c1-16)-bg$BLUR.png"
+    # Made once per song: fill 460x150 (cropping the middle), blur, darken so text stays readable
+    [ -s "$bg" ] || magick "$cover" -resize 460x150^ -gravity center -extent 460x150 \
+        -blur 0x$BLUR -fill black -colorize 40% "$bg" 2>/dev/null
+    if [ -s "$bg" ]; then echo "$bg"; else echo "$DIR/no-art-bg.png"; fi
+else
+    if [ -n "$cover" ]; then echo "$cover"; else echo "$DIR/no-art.png"; fi
+fi

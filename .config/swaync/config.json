@@ -9,10 +9,10 @@
     "layer-shell": true,
 
     "control-center-width": 400,
-    "control-center-height": 850,
-    "control-center-margin-top": 10,
-    "control-center-margin-bottom": 10,
-    "control-center-margin-right": 10,
+    "control-center-height": 700,
+    "control-center-margin-top": 8,
+    "control-center-margin-bottom": 12,
+    "control-center-margin-right": 12,
     "control-center-margin-left": 0,
 
     "notification-window-width": 380,
@@ -80,6 +80,11 @@
                     "active": true,
                     "command": "sh -c '[[ $SWAYNC_TOGGLE_STATE == true ]] && nmcli radio wifi on || nmcli radio wifi off'",
                     "update-command": "sh -c '[[ $(nmcli r wifi) == \"enabled\" ]] && echo true || echo false'"
+                },
+                {
+                    "label": "\uf107",
+                    "type": "normal",
+                    "command": "~/.config/swaync/wifi-menu.sh"
                 },
                 {
                     "label": "󰂯",

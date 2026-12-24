@@ -1,0 +1,61 @@
+/* Bottom app dock, "liquid glass" (Apple style) to match Waybar.
+   Hyprland blurs and brightens what's behind it; this only adds the glass:
+   almost no tint, a bright rim on top, a softer one on the bottom,
+   and a faint inner glow that makes the edges look thick. */
+
+window {
+    background-color: rgba(255, 255, 255, 0.06);
+    background-image: linear-gradient(to bottom,
+        rgba(255, 255, 255, 0.16),
+        rgba(255, 255, 255, 0.02) 45%,
+        rgba(255, 255, 255, 0.00) 70%,
+        rgba(255, 255, 255, 0.07));
+    border: 1px solid;
+    border-color: rgba(255, 255, 255, 0.50)
+                  rgba(255, 255, 255, 0.20)
+                  rgba(255, 255, 255, 0.28);
+    border-radius: 20px;
+    box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.30),
+                inset 0 -1px 2px rgba(255, 255, 255, 0.10),
+                inset 0 0 10px rgba(255, 255, 255, 0.08);
+}
+
+#box {
+    padding: 2px 6px;
+}
+
+button, image {
+    background: none;
+    border-style: none;
+    box-shadow: none;
+    color: rgba(255, 255, 255, 0.92);
+}
+
+/* Hovering an app lights up a soft glass pill behind it */
+button {
+    padding: 2px 4px;
+    margin: 0 2px;
+    border-radius: 14px;
+    border: 1px solid transparent;
+    transition: all 0.25s ease;
+}
+button:hover {
+    background-color: rgba(255, 255, 255, 0.14);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+button:focus {
+    box-shadow: none;
+}
+
+/* The app you're using right now: a bright raised glass pill,
+   same as the active workspace on the bar */
+#active {
+    border-radius: 14px;
+    background-color: rgba(255, 255, 255, 0.22);
+    background-image: linear-gradient(to bottom,
+        rgba(255, 255, 255, 0.30),
+        rgba(255, 255, 255, 0.06));
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}

@@ -1,7 +1,27 @@
 {
-    "modules-left": ["custom/power", "hyprland/workspaces"],
+    "reload_style_on_change": true,
+    "height": 36,          // a little taller so the rounded pills have room
+    "margin-top": 8,       // gap between the top of the screen and the bar
+    "margin-left": 12,     // gap on the left
+    "margin-right": 12,    // gap on the right
+    "modules-left": ["custom/power", "custom/dock", "hyprland/workspaces"],
     // "modules-center": [],
-    "modules-right": ["tray", "bluetooth", "network", "battery", "pulseaudio", "clock"],
+    "modules-right": ["tray", "bluetooth", "network", "battery", "pulseaudio", "clock", "custom/dashboard"],
+
+    "custom/dashboard": {
+        "format": "󰕮 ",
+        "tooltip-format": "Dashboard",
+        "on-click": "~/.config/dashboard/toggle.sh",
+    },
+
+    "custom/dock": {
+        "exec": "~/.config/nwg-dock-hyprland/dock.sh status",
+        "return-type": "json",
+        "interval": "once",
+        "signal": 9,
+        "on-click": "~/.config/nwg-dock-hyprland/dock.sh toggle",
+        "on-click-right": "~/.config/nwg-dock-hyprland/reorder.py",  // reorder pinned apps
+    },
 
     "custom/power": {
         "format" : "⭘ ",
@@ -14,12 +34,13 @@
         "all-outputs": true,
         "warp-on-scroll": false,
         "format": "{name}",
+        "persistent-workspaces": { "*": 5 },   // always show 1-5, so numbers don't pop in and out
         "cursor": true,
     },
 
     "tray": {
-        "icon-size": 20,
-        "spacing": 10,
+        "icon-size": 20.5,
+        "spacing": 15,
         "cursor": true,
     },
 

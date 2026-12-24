@@ -105,7 +105,9 @@ setopt interactivecomments
 
 
 # Pokemon startup
-pokemon-colorscripts --no-title -s -r
+clear && fastfetch
 
 # Initialize Oh-My-Posh
 eval "$(oh-my-posh init zsh --config ~/.config/ohmyposh/viet.omp.json)"
+export PATH=$PATH:~/.spicetify
+export PATH=$PATH:~/.spicetify
