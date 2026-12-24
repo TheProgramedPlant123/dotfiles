@@ -9,3 +9,9 @@
 
 # Python cache
 __pycache__/
+
+# Accidental duplicate of the viegphunt scripts
+.config/viegphunt/viegphunt/
+
+# Build output (rebuild with make in .config/waybar/wsbubble)
+.config/waybar/wsbubble/wsbubble.so
