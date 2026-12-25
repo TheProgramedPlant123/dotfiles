@@ -56,4 +56,4 @@ fi
 echo
 
 cd "$HOME" || exit 1
-exec "$HOME/.npm-global/bin/claude" "$@"
+exec "$HOME/.local/bin/claude" "$@"
