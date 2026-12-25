@@ -32,7 +32,7 @@ hl.on("hyprland.start", function ()
     hl.exec_cmd("swaync")
     hl.exec_cmd("~/.config/nwg-dock-hyprland/dock.sh start") -- bottom app dock (if turned on)
     hl.exec_cmd("awww-daemon")
-    hl.exec_cmd("sleep 1 && awww img ~/Pictures/wallpaper.jpg")
+    hl.exec_cmd("sleep 1 && awww img ~/.cache/liquid/wallpaper.png || awww img ~/Pictures/wallpaper.jpg") -- the first one has the bar's glass painted in
 end)
 
 -------------------------------

@@ -12,9 +12,10 @@
                         see-through picture as big as the screen. Prints nothing:
                         panel.sh runs this in the background and picks the picture
 
-Same glass as Waybar's workspace bubble: brighter at the top, a thin bright rim,
-a soft shadow, and the wallpaper blurred behind it. Pictures are kept in
-~/.cache/lockmedia and drawn again when the time, wallpaper or this file changes.
+Same clear glass as the top bar (~/.config/waybar/liquid.py): no white tint, the
+rounded edge bends the wallpaper like a lens, and light catches the rim.
+Pictures are kept in ~/.cache/lockmedia and drawn again when the time,
+wallpaper or this file changes.
 """
 import os
 import sys
@@ -29,8 +30,18 @@ RUN = os.environ.get("XDG_RUNTIME_DIR", "/tmp")
 SCREEN = (1366, 768)     # screen size
 FONT = "JetBrainsMono Nerd Font Bold"
 FONT_PX = 160            # size of the digits
-BLUR = 7                 # how blurred the wallpaper is inside the glass
-FILL = (0.45, 0.24)      # how white the glass is: top, bottom
+SOFT = 1.5               # blur inside the glass, just enough to calm grain
+COLOR = 1.18             # colors a bit richer through the glass
+FRINGE = 0.10            # tiny rainbow at the edge
+S = 2                    # drawn 2x bigger, then shrunk, for smooth edges
+# how wide the rounded edge is, how far it bends the picture, how strong the
+# light on the rim is, and the brightest the glass may get (white text on it)
+LIFT = 1.7               # brightens the wallpaper inside the digits (1 = off)
+LENS = {
+    "clock": (9, 20, 1.0, 1.0),
+    "password": (13, 26, 0.85, 0.50),
+    "player": (13, 0, 0.75, 1.0),
+}
 
 # picture width, height ("size" in hyprlock.conf) and distance above the
 # middle of the screen ("position" in hyprlock.conf; the clock's is only here)
@@ -41,6 +52,76 @@ PLACES = {
 }
 
 
+def lens(mask, wall, edge, bend, rim, lightest):
+    """the wallpaper seen through clear glass shaped like mask (both S times
+    bigger, wall with a margin around it). Without wall: only light and shade."""
+    import numpy as np
+    from PIL import Image, ImageFilter
+
+    a = np.asarray(mask).astype(np.float32) / 255
+    inside = a > 0.5
+    h, w = a.shape
+    reach = (edge + 1) * S
+    # distance to the edge: first straight up and down, then sideways
+    rows = np.arange(h)[:, None]
+    above = np.maximum.accumulate(np.where(inside, -10 ** 6, rows), 0)
+    below = np.minimum.accumulate(np.where(inside, 10 ** 6, rows)[::-1], 0)[::-1]
+    v = np.minimum(np.minimum(rows - above, below - rows), reach).astype(np.float32)
+    far = np.pad(v * v, ((0, 0), (reach, reach)))
+    d = np.full(a.shape, float(reach * reach), np.float32)
+    for k in range(-reach, reach + 1):
+        np.minimum(d, far[:, reach + k:reach + k + w] + k * k, out=d)
+    d = np.sqrt(d)
+    # which way the edge faces (outwards)
+    smooth = d
+    for axis in (0, 1):      # a small blur, so the directions change softly
+        smooth = sum(np.roll(smooth, k, axis) * f for k, f in zip(range(-3, 4), (.03, .11, .22, .28, .22, .11, .03)))
+    gy, gx = np.gradient(smooth)
+    size = np.maximum(np.hypot(gx, gy), 1e-3)
+    nx, ny = -gx / size, -gy / size
+    d = np.maximum(d - 0.5, 0) / S
+
+    if wall is None:
+        rgb = np.zeros((h, w, 3), np.float32)
+        base = np.zeros((h, w), np.float32)
+    else:
+        pic = np.asarray(wall).astype(np.float32) / 255
+        m = (pic.shape[1] - w) // 2
+        t = np.clip(1 - d / edge, 0, 1)
+        push = bend * S * (1 - np.sqrt(np.clip(1 - t * t, 0, 1)))
+        ys, xs = np.mgrid[0:h, 0:w]
+
+        def look(channel, amount):
+            sx = np.clip(xs + m - nx * push * amount, 0, pic.shape[1] - 1).astype(int)
+            sy = np.clip(ys + m - ny * push * amount, 0, pic.shape[0] - 1).astype(int)
+            return pic[sy, sx, channel]
+
+        rgb = np.stack([look(0, 1 - FRINGE), look(1, 1), look(2, 1 + FRINGE)], -1)
+        gray = (rgb @ np.array([.2126, .7152, .0722], np.float32))[..., None]
+        rgb = np.clip(gray + (rgb - gray) * COLOR, 0, 1)
+        light = Image.fromarray((gray[..., 0] * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(14 * S))
+        light = np.asarray(light).astype(np.float32)[..., None] / 255
+        rgb *= np.minimum(1, lightest / np.maximum(light, 1e-3))
+        if lightest >= 1:    # only the digits: they have no text on them
+            rgb = 1 - (1 - rgb) ** LIFT if LIFT > 1 else rgb
+        base = np.ones((h, w), np.float32)
+
+    # shade just inside the rim gives thickness
+    shade = np.exp(-((d - 3.5) / 2.5) ** 2) * (0.10 + 0.12 * np.clip(ny, 0, 1))
+    rgb *= (1 - shade)[..., None]
+    base = base + (1 - base) * shade
+    # light from the upper left; it leaves again at the lower right
+    facing = nx * -0.45 + ny * -0.89
+    glint = np.clip(facing, 0, 1) ** 1.5 + 0.55 * np.clip(-facing, 0, 1) ** 2.5 + 0.10
+    shine = np.clip(np.clip(1.25 - np.abs(d - 0.7) / 0.8, 0, 1) * glint * rim, 0, 1)
+    rgb = rgb * (1 - shine)[..., None] + shine[..., None]
+    base = base * (1 - shine) + shine
+
+    full = np.concatenate([rgb, base[..., None]], -1) * a[..., None]     # already multiplied by alpha
+    full = full.reshape(h // S, S, w // S, S, 4).mean((1, 3))
+    return Image.fromarray((np.clip(full, 0, 1) * 255).round().astype(np.uint8), "RGBA")
+
+
 def draw(kind, out):
     import site
     site.main()
@@ -49,7 +130,7 @@ def draw(kind, out):
     gi.require_version("Pango", "1.0")
     gi.require_version("PangoCairo", "1.0")
     from gi.repository import Pango, PangoCairo
-    from PIL import Image, ImageFilter, ImageOps
+    from PIL import Image, ImageChops, ImageFilter, ImageOps
 
     W, H, up = PLACES[kind]
 
@@ -67,7 +148,6 @@ def draw(kind, out):
         top = (H - ink.height) / 2
         cr.move_to((W - ink.width) / 2 - ink.x, top - ink.y)
         PangoCairo.layout_path(cr, layout)
-        return top, top + ink.height
 
     def box_path(cr):
         x, y, w, h = 20, 20, W - 40, H - 40
@@ -76,59 +156,44 @@ def draw(kind, out):
                           (x + r, y + h - r, 90), (x + r, y + r, 180)):
             cr.arc(cx, cy, r, a * 3.14159265 / 180, (a + 90) * 3.14159265 / 180)
         cr.close_path()
-        return y, y + h
 
     surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, W, H)
     cr = cairo.Context(surface)
-    top, bottom = text_path(cr) if kind == "clock" else box_path(cr)
+    text_path(cr) if kind == "clock" else box_path(cr)
     shape = cr.copy_path()
     cr.new_path()
 
-    def light(*stops):
-        """white that changes strength from the top of the shape to the bottom"""
-        p = cairo.LinearGradient(0, top, 0, bottom)
-        for at, alpha in stops:
-            p.add_color_stop_rgba(at, 1, 1, 1, alpha)
-        return p
-
     # soft shadow around it
-    mask = cairo.ImageSurface(cairo.FORMAT_ARGB32, W, H)
+    mask = cairo.ImageSurface(cairo.FORMAT_ARGB32, W * S, H * S)
     mc = cairo.Context(mask)
-    mc.translate(0, 3)
+    mc.scale(S, S)
     mc.append_path(shape)
     mc.fill()
     mask.flush()
-    alpha = Image.frombuffer("RGBA", (W, H), bytes(mask.get_data()), "raw", "RGBA", 0, 1).split()[3]
-    alpha = alpha.filter(ImageFilter.GaussianBlur(6)).point(lambda a: a * 0.45)
-    black = Image.new("L", (W, H))
-    cr.set_source_surface(to_cairo(black, black, black, alpha))
+    mask = Image.frombuffer("RGBA", (W * S, H * S), bytes(mask.get_data()), "raw", "RGBA", 0, 1).split()[3]
     if kind != "player":
+        alpha = mask.resize((W, H), Image.BOX)
+        alpha = ImageChops.offset(alpha, 0, 3).filter(ImageFilter.GaussianBlur(6)).point(lambda a: a * 0.5)
+        black = Image.new("L", (W, H))
+        cr.set_source_surface(to_cairo(black, black, black, alpha))
         cr.paint()
-    cr.append_path(shape)
-    cr.set_operator(cairo.OPERATOR_CLEAR)    # no shadow inside the glass itself
-    cr.fill_preserve()
-    cr.set_operator(cairo.OPERATOR_OVER)
 
-    # the glass (the player has the blurred album cover instead)
-    if kind != "player":
-        sharp = ImageOps.fit(Image.open(WALL).convert("RGB"), SCREEN)
-        x0, y0 = (SCREEN[0] - W) // 2, SCREEN[1] // 2 - up - H // 2
-        pad = BLUR * 3       # blur only this piece, plus a margin so its edges are right
-        wall = sharp.crop((x0 - pad, y0 - pad, x0 + W + pad, y0 + H + pad))
-        wall = wall.filter(ImageFilter.GaussianBlur(BLUR)).crop((pad, pad, pad + W, pad + H))
-        cr.set_source_surface(to_cairo(*wall.split(), Image.new("L", (W, H), 255)))
-        cr.fill_preserve()
-        cr.set_source(light((0, FILL[0]), (1, FILL[1])))
-        cr.fill_preserve()
-
-    # rim: bright on top, faint lower down (drawn inside the edge)
-    cr.clip_preserve()
-    cr.set_line_width(2 if kind == "player" else 3)
-    if kind == "player":
-        cr.set_source(light((0, 0.45), (0.15, 0.18), (0.85, 0.18), (1, 0.25)))
-    else:
-        cr.set_source(light((0, 0.75), (0.5, 0.22), (1, 0.38)))
-    cr.stroke()
+    x0, y0 = (SCREEN[0] - W) // 2, SCREEN[1] // 2 - up - H // 2
+    wall = None
+    if kind != "player":     # the player has the blurred album cover instead
+        m = 30               # a margin, because the edge bends the picture
+        wall = ImageOps.fit(Image.open(WALL).convert("RGB"), SCREEN, Image.LANCZOS)
+        wall = wall.crop((x0 - m, y0 - m, x0 + W + m, y0 + H + m)).resize(((W + 2 * m) * S, (H + 2 * m) * S), Image.BICUBIC)
+        wall = wall.filter(ImageFilter.GaussianBlur(SOFT * S))
+    glass = lens(mask, wall, *LENS[kind])
+    if kind != "player":     # no shadow inside the glass itself
+        cr.set_operator(cairo.OPERATOR_DEST_OUT)
+        full_mask = mask.resize((W, H), Image.BOX)
+        cr.set_source_surface(to_cairo(full_mask, full_mask, full_mask, full_mask))
+        cr.paint()
+        cr.set_operator(cairo.OPERATOR_ADD)
+    cr.set_source_surface(to_cairo(*glass.split()))
+    cr.paint()
 
     tmp = f"{out}.{os.getpid()}"
     if kind == "clock":      # put the digits on a see-through screen

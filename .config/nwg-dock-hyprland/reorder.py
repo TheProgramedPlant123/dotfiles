@@ -35,12 +35,13 @@ DRAG_TARGET = [Gtk.TargetEntry.new("dock-app", Gtk.TargetFlags.SAME_APP, 0)]
 
 CSS = b"""
 window {
-    background-color: rgba(30, 30, 46, 0.22);
+    background-color: rgba(0, 0, 0, 0.22);
     background-image: linear-gradient(to bottom,
-        rgba(255, 255, 255, 0.14),
-        rgba(255, 255, 255, 0.03) 55%,
-        rgba(255, 255, 255, 0.06));
-    border: 1px solid rgba(255, 255, 255, 0.18);
+        rgba(0, 0, 0, 0.08),
+        rgba(0, 0, 0, 0.00) 30%,
+        rgba(0, 0, 0, 0.12));
+    border: 1px solid;
+    border-color: rgba(255, 255, 255, 0.70) rgba(255, 255, 255, 0.22) rgba(255, 255, 255, 0.42);
     border-radius: 18px;
 }
 * {

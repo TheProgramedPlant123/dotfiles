@@ -20,6 +20,7 @@
 
 #include <gio/gio.h>
 #include <gio/gunixsocketaddress.h>
+#include <glib/gstdio.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -34,6 +35,7 @@ const size_t wbcffi_version = 2;
 #define PILL_W   30.0   /* width of the bubble at rest */
 #define PILL_PAD  6.0   /* gap above/below the bubble inside the bar */
 #define FONT_PX  13
+#define MAGNIFY  1.35   /* how much the bubble magnifies the glass behind it */
 
 /* springs: stiffness k, damping ratio z (below 1 = a little overshoot) */
 #define K_FRONT 520.0
@@ -69,6 +71,15 @@ typedef struct {
   GSocketConnection *evconn;
   GDataInputStream *evin;
   guint refresh_id, reconnect_id;
+
+  /* the bar's glass (see "the bar's glass" below) */
+  cairo_surface_t *glass;
+  GFileMonitor *watch;
+  gboolean changing;   /* the wallpaper is being animated */
+  double lens;         /* how strongly the bubble magnifies: 0..1 */
+  guint lens_id;
+  GtkWidget *top;
+  gulong top_draw;
 } WS;
 
 /* ---------- talking to Hyprland ---------- */
@@ -378,28 +389,52 @@ static void capsule(cairo_t *cr, double x, double y, double w, double h) {
   cairo_close_path(cr);
 }
 
-static void draw_bubble(cairo_t *cr, double x, double y, double w, double h) {
+/* The bubble is a small clear lens: it shows the bar's own glass picture
+ * (made by liquid.py) a little magnified, with light on its rim. No white fill. */
+static void draw_bubble(cairo_t *cr, GtkWidget *w, WS *ws, double x, double y, double bw, double bh) {
   /* soft shadow underneath, so it floats */
-  capsule(cr, x, y + 1, w, h);
-  cairo_set_source_rgba(cr, 0, 0, 0, 0.18);
-  cairo_fill(cr);
+  for (int i = 3; i >= 1; i--) {
+    capsule(cr, x - i * 0.7, y + 1 - i * 0.5, bw + i * 1.4, bh + i * 1.4);
+    cairo_set_source_rgba(cr, 0, 0, 0, 0.07);
+    cairo_fill(cr);
+  }
 
-  /* the glass: brighter at the top, like light on a curved surface */
-  cairo_pattern_t *fill = cairo_pattern_create_linear(0, y, 0, y + h);
-  cairo_pattern_add_color_stop_rgba(fill, 0, 1, 1, 1, 0.45);
-  cairo_pattern_add_color_stop_rgba(fill, 1, 1, 1, 1, 0.24);
-  capsule(cr, x, y, w, h);
-  cairo_set_source(cr, fill);
-  cairo_fill(cr);
-  cairo_pattern_destroy(fill);
+  cairo_save(cr);
+  capsule(cr, x, y, bw, bh);
+  cairo_clip(cr);
+  int ox = 0, oy = 0;
+  gtk_widget_translate_coordinates(w, gtk_widget_get_toplevel(w), 0, 0, &ox, &oy);
+  if (ws->glass && ws->lens > 0) {
+    double cx = x + bw / 2, cy = y + bh / 2;
+    cairo_translate(cr, cx, cy);
+    cairo_scale(cr, MAGNIFY, MAGNIFY);
+    cairo_translate(cr, -cx, -cy);
+    cairo_set_source_surface(cr, ws->glass, -ox, -oy);
+    cairo_paint_with_alpha(cr, ws->lens);
+  }
+  cairo_restore(cr);
 
-  /* rim: bright on top, faint at the bottom */
-  cairo_pattern_t *rim = cairo_pattern_create_linear(0, y, 0, y + h);
-  cairo_pattern_add_color_stop_rgba(rim, 0, 1, 1, 1, 0.75);
-  cairo_pattern_add_color_stop_rgba(rim, 0.5, 1, 1, 1, 0.22);
-  cairo_pattern_add_color_stop_rgba(rim, 1, 1, 1, 1, 0.38);
+  cairo_save(cr);
+  capsule(cr, x, y, bw, bh);
+  cairo_clip(cr);
+  /* light gathers at the bottom of a lens, and lifts its colors a touch */
+  cairo_pattern_t *glow = cairo_pattern_create_linear(0, y, 0, y + bh);
+  cairo_pattern_add_color_stop_rgba(glow, 0, 1, 1, 1, 0.06);
+  cairo_pattern_add_color_stop_rgba(glow, 0.5, 1, 1, 1, 0.03);
+  cairo_pattern_add_color_stop_rgba(glow, 1, 1, 1, 1, 0.16);
+  cairo_set_source(cr, glow);
+  cairo_paint(cr);
+  cairo_pattern_destroy(glow);
+  cairo_restore(cr);
+
+  /* rim: bright at the upper left, again at the lower right */
+  cairo_pattern_t *rim = cairo_pattern_create_linear(x + bw * 0.3, y, x + bw * 0.7, y + bh);
+  cairo_pattern_add_color_stop_rgba(rim, 0, 1, 1, 1, 0.90);
+  cairo_pattern_add_color_stop_rgba(rim, 0.45, 1, 1, 1, 0.16);
+  cairo_pattern_add_color_stop_rgba(rim, 0.65, 1, 1, 1, 0.16);
+  cairo_pattern_add_color_stop_rgba(rim, 1, 1, 1, 1, 0.60);
   cairo_set_line_width(cr, 1);
-  capsule(cr, x + 0.5, y + 0.5, w - 1, h - 1);
+  capsule(cr, x + 0.5, y + 0.5, bw - 1, bh - 1);
   cairo_set_source(cr, rim);
   cairo_stroke(cr);
   cairo_pattern_destroy(rim);
@@ -430,7 +465,7 @@ static gboolean on_draw(GtkWidget *w, cairo_t *cr, gpointer data) {
   double bh = MIN(ph * (1 - 0.14 * stretch) * ws->size, H - 2);
   double dw = bw * (1 + (ws->size - 1) * 0.6); /* width changes less than height */
   if (ws->active >= 1)
-    draw_bubble(cr, ws->left + (bw - dw) / 2, (H - bh) / 2, dw, bh);
+    draw_bubble(cr, w, ws, ws->left + (bw - dw) / 2, (H - bh) / 2, dw, bh);
 
   /* numbers: brighter where the bubble covers them */
   PangoLayout *layout = gtk_widget_create_pango_layout(w, NULL);
@@ -459,6 +494,102 @@ static gboolean on_draw(GtkWidget *w, cairo_t *cr, gpointer data) {
   pango_font_description_free(fd);
   g_object_unref(layout);
   return FALSE;
+}
+
+/* ---------- the bar's glass ----------
+ * liquid.py makes the glass as a picture (~/.cache/liquid/bar.png), and this
+ * paints it behind the whole bar. The same glass is also painted into the
+ * wallpaper. So while wallpaper-picker.sh changes the wallpaper (the file
+ * "changing" exists) the bar paints nothing, and the wallpaper's animation
+ * shows through it. */
+
+static char *glass_path(const char *name) {
+  return g_build_filename(g_get_user_cache_dir(), "liquid", name, NULL);
+}
+
+static void glass_load(WS *ws) {
+  char *path = glass_path("bar.png");
+  cairo_surface_t *s = cairo_image_surface_create_from_png(path);
+  g_free(path);
+  if (cairo_surface_status(s) != CAIRO_STATUS_SUCCESS) {
+    cairo_surface_destroy(s);
+    return; /* keep the old one */
+  }
+  if (ws->glass) cairo_surface_destroy(ws->glass);
+  ws->glass = s;
+}
+
+static gboolean on_top_draw(GtkWidget *top, cairo_t *cr, gpointer data) {
+  WS *ws = data;
+  if (ws->glass && !ws->changing) {
+    cairo_save(cr);
+    cairo_set_source_surface(cr, ws->glass, 0, 0);
+    cairo_paint(cr);
+    cairo_restore(cr);
+  }
+  return FALSE; /* carry on with the icons and text */
+}
+
+static gboolean lens_step(gpointer data) {
+  WS *ws = data;
+  ws->lens = CLAMP(ws->lens + (ws->changing ? -0.12 : 0.06), 0, 1);
+  gtk_widget_queue_draw(ws->area);
+  if (ws->lens > 0 && ws->lens < 1) return G_SOURCE_CONTINUE;
+  ws->lens_id = 0;
+  return G_SOURCE_REMOVE;
+}
+
+static void on_glass_file(GFileMonitor *m, GFile *f, GFile *other, GFileMonitorEvent ev, gpointer data) {
+  WS *ws = data;
+  char *path = glass_path("changing");
+  gboolean changing = g_file_test(path, G_FILE_TEST_EXISTS);
+  g_free(path);
+  if (changing == ws->changing) return;
+  ws->changing = changing;
+  if (!changing) glass_load(ws);
+  if (!ws->lens_id) ws->lens_id = g_timeout_add(16, lens_step, ws);
+  if (ws->top) gtk_widget_queue_draw(ws->top);
+}
+
+static void on_realize(GtkWidget *w, gpointer data) {
+  WS *ws = data;
+  if (ws->top) return;
+  ws->top = gtk_widget_get_toplevel(w);
+  g_object_add_weak_pointer(G_OBJECT(ws->top), (gpointer *)&ws->top);
+  ws->top_draw = g_signal_connect(ws->top, "draw", G_CALLBACK(on_top_draw), ws);
+  gtk_widget_queue_draw(ws->top);
+}
+
+static void glass_start(WS *ws) {
+  char *path = glass_path("changing");
+  g_unlink(path); /* left over from an interrupted change */
+  g_free(path);
+  glass_load(ws);
+  ws->lens = 1;
+  path = glass_path("");
+  g_mkdir_with_parents(path, 0755);
+  GFile *dir = g_file_new_for_path(path);
+  g_free(path);
+  ws->watch = g_file_monitor_directory(dir, G_FILE_MONITOR_NONE, NULL, NULL);
+  g_object_unref(dir);
+  if (ws->watch) {
+    g_file_monitor_set_rate_limit(ws->watch, 0);
+    g_signal_connect(ws->watch, "changed", G_CALLBACK(on_glass_file), ws);
+  }
+  g_signal_connect(ws->area, "realize", G_CALLBACK(on_realize), ws);
+}
+
+static void glass_stop(WS *ws) {
+  if (ws->lens_id) g_source_remove(ws->lens_id);
+  if (ws->watch) {
+    g_signal_handlers_disconnect_by_data(ws->watch, ws);
+    g_object_unref(ws->watch);
+  }
+  if (ws->top) {
+    g_signal_handler_disconnect(ws->top, ws->top_draw);
+    g_object_remove_weak_pointer(G_OBJECT(ws->top), (gpointer *)&ws->top);
+  }
+  if (ws->glass) cairo_surface_destroy(ws->glass);
 }
 
 /* ---------- mouse ---------- */
@@ -525,6 +656,8 @@ void *wbcffi_init(const wbcffi_init_info *info, const wbcffi_config_entry *cfg, 
   g_signal_connect(ws->area, "enter-notify-event", G_CALLBACK(on_enter), ws);
   g_signal_connect(ws->area, "leave-notify-event", G_CALLBACK(on_leave), ws);
 
+  glass_start(ws);
+
   GtkContainer *root = info->get_root_widget(info->obj);
   gtk_container_add(root, ws->area);
   gtk_widget_show_all(GTK_WIDGET(root));
@@ -540,6 +673,7 @@ void wbcffi_deinit(void *instance) {
   if (ws->refresh_id) g_source_remove(ws->refresh_id);
   if (ws->reconnect_id) g_source_remove(ws->reconnect_id);
   if (ws->tick_id) gtk_widget_remove_tick_callback(ws->area, ws->tick_id);
+  glass_stop(ws);
   g_clear_object(&ws->evin);
   g_clear_object(&ws->evconn);
   g_clear_object(&ws->cancel);

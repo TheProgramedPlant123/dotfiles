@@ -1,6 +1,6 @@
 /* Catppuccin Mocha, to match Waybar and the dashboard.
    opacity.css (rewritten by ~/.config/hypr/scripts/opacity.sh) is still
-   imported, but the "liquid glass" rules below set their own light tint
+   imported, but the "liquid glass" rules below set their own tint
    so the panel stays see-through like the bar. Hyprland blurs behind it. */
 @import url("opacity.css");
 
@@ -31,24 +31,19 @@
 
 /* The panel: a big sheet of "liquid glass" (Apple style), like the bar.
    A bit darker than the bar so text stays readable over busy windows:
-   Apple does the same for big panels. Bright rim on top, softer on the
-   bottom, faint inner glow for thick-looking edges. */
+   Apple does the same for big panels. No white tint: a thin line of light
+   on the rim, and a little shade just inside it. */
 .control-center {
     backdrop-filter: blur(20px);   /* GTK4: ask Hyprland to blur behind the panel */
-    background-color: rgba(22, 22, 26, 0.50);
-    background-image: linear-gradient(to bottom,
-        rgba(255, 255, 255, 0.12),
-        rgba(255, 255, 255, 0.02) 25%,
-        rgba(255, 255, 255, 0.00) 80%,
-        rgba(255, 255, 255, 0.05));
+    background-color: rgba(12, 12, 16, 0.60);
+    background-image: none;
     border: 1px solid;
-    border-color: rgba(255, 255, 255, 0.45)
-                  rgba(255, 255, 255, 0.18)
-                  rgba(255, 255, 255, 0.25);
+    border-color: rgba(255, 255, 255, 0.70)
+                  rgba(255, 255, 255, 0.22)
+                  rgba(255, 255, 255, 0.42);
     border-radius: 24px;
-    box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.30),
-                inset 0 -1px 2px rgba(255, 255, 255, 0.08),
-                inset 0 0 12px rgba(255, 255, 255, 0.06);
+    box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.10),
+                inset 0 -3px 5px rgba(0, 0, 0, 0.16);
     padding: 5px;
 }
 
@@ -56,24 +51,21 @@
    (Pop-up notifications use this too, so they're a bit darker to stay readable.) */
 .notification-row .notification-background .notification,
 .widget-mpris .widget-mpris-player {
-    background-color: rgba(22, 22, 26, 0.45);
-    background-image: linear-gradient(to bottom,
-        rgba(255, 255, 255, 0.14),
-        rgba(255, 255, 255, 0.03));
+    background-color: rgba(12, 12, 16, 0.60);
+    background-image: none;
     border: 1px solid;
-    border-color: rgba(255, 255, 255, 0.45)
-                  rgba(255, 255, 255, 0.18)
-                  rgba(255, 255, 255, 0.25);
+    border-color: rgba(255, 255, 255, 0.70)
+                  rgba(255, 255, 255, 0.22)
+                  rgba(255, 255, 255, 0.42);
     border-radius: 20px;
-    box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.30),
-                inset 0 0 8px rgba(255, 255, 255, 0.05);
+    box-shadow: inset 0 -2px 4px rgba(0, 0, 0, 0.14);
 }
 /* Pop-up notifications: ask Hyprland to blur behind them too */
 .floating-notifications .notification-row .notification-background .notification {
     backdrop-filter: blur(20px);
 }
 .control-center .notification-row .notification-background .notification {
-    background-color: rgba(255, 255, 255, 0.06);
+    background-color: rgba(0, 0, 0, 0.12);
 }
 .control-center .notification-row .notification-background {
     border-radius: 20px;
@@ -169,9 +161,12 @@ tooltip {
     margin: unset;
 }
 .widget-buttons-grid > flowbox > flowboxchild > button {
-    background: rgba(255, 255, 255, 0.10);
-    border: 1px solid rgba(255, 255, 255, 0.18);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+    background: rgba(0, 0, 0, 0.12);
+    border: 1px solid;
+    border-color: rgba(255, 255, 255, 0.55)
+                  rgba(255, 255, 255, 0.18)
+                  rgba(255, 255, 255, 0.32);
+    box-shadow: inset 0 -2px 3px rgba(0, 0, 0, 0.12);
     border-radius: 16px;
     min-width: 60px;
     min-height: 30px;
