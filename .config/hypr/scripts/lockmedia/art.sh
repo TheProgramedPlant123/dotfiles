@@ -5,7 +5,7 @@
 # Covers from the internet (e.g. Spotify) are downloaded once and kept in ~/.cache/lockmedia.
 DIR="$HOME/.config/hypr/scripts/lockmedia"
 CACHE="$HOME/.cache/lockmedia"; mkdir -p "$CACHE"
-BLUR=5   # how blurred the card background is (higher = blurrier)
+BLUR=10   # how blurred the card background is (higher = blurrier)
 
 url=$(playerctl metadata mpris:artUrl 2>/dev/null)
 cover=""
@@ -19,10 +19,11 @@ esac
 
 if [ "$1" = "bg" ]; then
     [ -n "$cover" ] || { echo "$DIR/no-art-bg.png"; exit 0; }
-    bg="$CACHE/$(printf '%s' "$cover" | md5sum | cut -c1-16)-bg$BLUR.png"
-    # Made once per song: fill 460x150 (cropping the middle), blur, darken so text stays readable
-    [ -s "$bg" ] || magick "$cover" -resize 460x150^ -gravity center -extent 460x150 \
-        -blur 0x$BLUR -fill black -colorize 40% "$bg" 2>/dev/null
+    bg="$CACHE/$(printf '%s' "$cover" | md5sum | cut -c1-16)-nc$BLUR.png"
+    # Made once per song: fill 356x110 (cropping the middle), blur, and darken
+    # with the same color as the notification center's player
+    [ -s "$bg" ] || magick "$cover" -resize 356x110^ -gravity center -extent 356x110 \
+        -blur 0x$BLUR -fill 'rgb(22,22,26)' -colorize 50% "$bg" 2>/dev/null
     if [ -s "$bg" ]; then echo "$bg"; else echo "$DIR/no-art-bg.png"; fi
 else
     if [ -n "$cover" ]; then echo "$cover"; else echo "$DIR/no-art.png"; fi

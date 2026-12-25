@@ -3,7 +3,11 @@
  *
  * Built as a Waybar CFFI module (a plug-in that draws its own widget).
  * The bubble's two edges are springs: the edge in the direction of travel is
- * stiffer, so the bubble stretches while it moves and settles back to a pill.
+ * stiffer, so the bubble stretches a little while it moves. The whole bubble
+ * also shrinks while it travels, then pops back with a small wobble.
+ * During a three-finger swipe it follows your fingers instead, using the
+ * position sent by the swipesync plug-in (~/.config/hypr/plugins/swipesync).
+ * Without that plug-in it still slides, just after the swipe.
  *
  * Waybar config:
  *   "cffi/wsbubble": {
@@ -34,8 +38,13 @@ const size_t wbcffi_version = 2;
 /* springs: stiffness k, damping ratio z (below 1 = a little overshoot) */
 #define K_FRONT 520.0
 #define Z_FRONT 0.72
-#define K_BACK  210.0
-#define Z_BACK  0.85
+#define K_BACK  300.0
+#define Z_BACK  0.80
+
+/* the bubbly part: how small it gets on the way, and how it pops back */
+#define SHRINK  0.68    /* size while travelling (1 = no shrinking) */
+#define K_SIZE  480.0   /* higher = quicker pop */
+#define Z_SIZE  0.36    /* lower = more wobble */
 
 typedef struct {
   GtkWidget *area;
@@ -47,6 +56,10 @@ typedef struct {
 
   /* bubble edges (px from the widget's left) and their speeds */
   double left, right, vleft, vright;
+  double size, vsize; /* 1 = normal size */
+  gboolean swiping;   /* fingers are on the trackpad, moving workspaces */
+  gint64 swipe_us;
+  double off_left, off_right, off_size; /* catching up at the start of a swipe */
   int moving_right;
   gboolean placed;
   guint tick_id;
@@ -107,7 +120,8 @@ static void start_anim(WS *ws) {
   if (!ws->placed) { /* first time: just put the bubble there */
     ws->left = target_center(ws) - PILL_W / 2;
     ws->right = target_center(ws) + PILL_W / 2;
-    ws->vleft = ws->vright = 0;
+    ws->vleft = ws->vright = ws->vsize = 0;
+    ws->size = 1;
     ws->placed = TRUE;
   } else if (!ws->tick_id) {
     ws->last_us = 0;
@@ -119,9 +133,63 @@ static void start_anim(WS *ws) {
 
 static void set_active(WS *ws, int id) {
   if (id < 1 || id > MAXWS || id == ws->active) return;
+  ws->swiping = FALSE;
   ws->active = id;
   ws->urgent[id] = 0;
   start_anim(ws);
+}
+
+static void set_shown(WS *ws, int shown) {
+  if (shown > MAXWS) shown = MAXWS;
+  if (shown == ws->shown) return;
+  ws->shown = shown;
+  gtk_widget_set_size_request(ws->area, (int)(shown * SLOT_W), -1);
+}
+
+/* the fingers have moved part of the way (0..1) from one workspace to another */
+static void swipe_to(WS *ws, int from, int to, double part) {
+  if (from < 1 || from > MAXWS || to < 1 || to > MAXWS || !ws->placed) return;
+  part = CLAMP(part, 0, 1);
+  gint64 now = g_get_monotonic_time();
+
+  /* the front edge runs a little ahead and the back edge a little behind */
+  double start = (from - 0.5) * SLOT_W, way = (to - from) * SLOT_W;
+  double ahead = start + way * (1 - pow(1 - part, 1.5)), behind = start + way * pow(part, 1.5);
+  double left = MIN(ahead, behind) - PILL_W / 2, right = MAX(ahead, behind) + PILL_W / 2;
+  /* it shrinks early on and stays small until the fingers lift */
+  double t = CLAMP(part / 0.4, 0, 1);
+  double size = 1 - (1 - SHRINK) * t * t * (3 - 2 * t);
+
+  double dt = 0;
+  if (!ws->swiping) {
+    ws->swiping = TRUE;
+    if (ws->tick_id) gtk_widget_remove_tick_callback(ws->area, ws->tick_id);
+    ws->tick_id = 0;
+    if (to > ws->shown) set_shown(ws, to);
+    /* it may still be moving from last time: catch up smoothly, don't jump */
+    ws->off_left = ws->left - left;
+    ws->off_right = ws->right - right;
+    ws->off_size = ws->size - size;
+  } else {
+    dt = (now - ws->swipe_us) / 1e6;
+    double keep = exp(-dt / 0.05);
+    ws->off_left *= keep;
+    ws->off_right *= keep;
+    ws->off_size *= keep;
+  }
+  left += ws->off_left;
+  right += ws->off_right;
+  size += ws->off_size;
+  if (dt > 0.004) { /* remember the speed, so letting go carries on from it */
+    ws->vleft = CLAMP((left - ws->left) / dt, -900, 900);
+    ws->vright = CLAMP((right - ws->right) / dt, -900, 900);
+  }
+  ws->vsize = 0;
+  ws->left = left;
+  ws->right = right;
+  ws->size = size;
+  ws->swipe_us = now;
+  gtk_widget_queue_draw(ws->area);
 }
 
 static void refresh_state(WS *ws) {
@@ -146,12 +214,7 @@ static void refresh_state(WS *ws) {
     g_free(txt);
     if (act > highest) highest = act;
 
-    int shown = MAX(ws->min_shown, highest);
-    if (shown > MAXWS) shown = MAXWS;
-    if (shown != ws->shown) {
-      ws->shown = shown;
-      gtk_widget_set_size_request(ws->area, (int)(shown * SLOT_W), -1);
-    }
+    set_shown(ws, MAX(ws->min_shown, highest));
     set_active(ws, act);
   }
   gtk_widget_queue_draw(ws->area);
@@ -185,7 +248,18 @@ static void mark_urgent(WS *ws, const char *addr) {
 }
 
 static void handle_event(WS *ws, const char *line) {
-  int id;
+  int id, to;
+  char part[16];
+  if (sscanf(line, "wsswipe>>%d,%d,%15s", &id, &to, part) == 3) {
+    swipe_to(ws, id, to, g_ascii_strtod(part, NULL));
+    return;
+  } else if (g_str_has_prefix(line, "wsswipe>>end")) {
+    if (ws->swiping) { /* let go without changing workspace: slide back */
+      ws->swiping = FALSE;
+      start_anim(ws);
+    }
+    return;
+  }
   if (sscanf(line, "workspacev2>>%d,", &id) == 1) {
     set_active(ws, id); /* move right away, details follow in the refresh */
   } else if (g_str_has_prefix(line, "urgent>>")) {
@@ -248,13 +322,8 @@ static void spring(double *x, double *v, double target, double k, double z, doub
   *x += *v * dt;
 }
 
-static gboolean tick(GtkWidget *w, GdkFrameClock *clock, gpointer data) {
-  WS *ws = data;
-  gint64 now = gdk_frame_clock_get_frame_time(clock);
-  double dt = ws->last_us ? (now - ws->last_us) / 1e6 : 1.0 / 60;
-  ws->last_us = now;
-  if (dt > 0.05) dt = 0.05;
-
+/* move everything forward by dt seconds; TRUE once it has come to rest */
+static gboolean step(WS *ws, double dt) {
   double tl = target_center(ws) - PILL_W / 2, tr = target_center(ws) + PILL_W / 2;
   /* small fixed steps keep the springs stable at any frame rate */
   for (double t = 0; t < dt; t += 1.0 / 480) {
@@ -266,18 +335,35 @@ static gboolean tick(GtkWidget *w, GdkFrameClock *clock, gpointer data) {
       spring(&ws->left, &ws->vleft, tl, K_FRONT, Z_FRONT, h);
       spring(&ws->right, &ws->vright, tr, K_BACK, Z_BACK, h);
     }
+    /* small while there is still a way to go, normal size on arrival */
+    double away = fabs((ws->left + ws->right) / 2 - target_center(ws));
+    spring(&ws->size, &ws->vsize, away > SLOT_W * 0.3 ? SHRINK : 1, K_SIZE, Z_SIZE, h);
   }
-  gtk_widget_queue_draw(w);
 
   if (fabs(ws->left - tl) < 0.05 && fabs(ws->right - tr) < 0.05 &&
-      fabs(ws->vleft) < 0.5 && fabs(ws->vright) < 0.5) {
+      fabs(ws->vleft) < 0.5 && fabs(ws->vright) < 0.5 &&
+      fabs(ws->size - 1) < 0.003 && fabs(ws->vsize) < 0.03) {
     ws->left = tl;
     ws->right = tr;
-    ws->vleft = ws->vright = 0;
-    ws->tick_id = 0;
-    return G_SOURCE_REMOVE;
+    ws->size = 1;
+    ws->vleft = ws->vright = ws->vsize = 0;
+    return TRUE;
   }
-  return G_SOURCE_CONTINUE;
+  return FALSE;
+}
+
+static gboolean tick(GtkWidget *w, GdkFrameClock *clock, gpointer data) {
+  WS *ws = data;
+  gint64 now = gdk_frame_clock_get_frame_time(clock);
+  double dt = ws->last_us ? (now - ws->last_us) / 1e6 : 1.0 / 60;
+  ws->last_us = now;
+  if (dt > 0.05) dt = 0.05;
+
+  gboolean done = step(ws, dt);
+  gtk_widget_queue_draw(w);
+  if (!done) return G_SOURCE_CONTINUE;
+  ws->tick_id = 0;
+  return G_SOURCE_REMOVE;
 }
 
 /* ---------- drawing ---------- */
@@ -338,11 +424,13 @@ static gboolean on_draw(GtkWidget *w, cairo_t *cr, gpointer data) {
     }
   }
 
-  /* the bubble: stretched while moving, a little flatter when stretched */
+  /* the bubble: smaller and a little flatter on the way, then it pops back */
   double bw = ws->right - ws->left;
   double stretch = CLAMP((bw - PILL_W) / SLOT_W, 0, 1);
-  double bh = ph * (1 - 0.14 * stretch);
-  if (ws->active >= 1) draw_bubble(cr, ws->left, (H - bh) / 2, bw, bh);
+  double bh = MIN(ph * (1 - 0.14 * stretch) * ws->size, H - 2);
+  double dw = bw * (1 + (ws->size - 1) * 0.6); /* width changes less than height */
+  if (ws->active >= 1)
+    draw_bubble(cr, ws->left + (bw - dw) / 2, (H - bh) / 2, dw, bh);
 
   /* numbers: brighter where the bubble covers them */
   PangoLayout *layout = gtk_widget_create_pango_layout(w, NULL);

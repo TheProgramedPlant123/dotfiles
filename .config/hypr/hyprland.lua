@@ -28,6 +28,7 @@ local menu        = "rofi -show drun"
 
 hl.on("hyprland.start", function ()
     hl.exec_cmd("waybar")
+    hl.exec_cmd("~/.config/hypr/plugins/swipesync/load.sh") -- lets the Waybar bubble follow 3-finger swipes
     hl.exec_cmd("swaync")
     hl.exec_cmd("~/.config/nwg-dock-hyprland/dock.sh start") -- bottom app dock (if turned on)
     hl.exec_cmd("awww-daemon")
@@ -71,6 +72,7 @@ hl.config({
     },
 
     decoration = {
+        screen_shader  = os.getenv("HOME") .. "/.config/hypr/shaders/vibrance.frag", -- slightly richer colors
         rounding       = 1,
         rounding_power = 1,
         active_opacity   = saved_opacity("hypr_opacity", 0.5),

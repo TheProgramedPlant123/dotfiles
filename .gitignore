@@ -15,3 +15,8 @@ __pycache__/
 
 # Build output (rebuild with make in .config/waybar/wsbubble)
 .config/waybar/wsbubble/wsbubble.so
+
+# Build output (load.sh rebuilds it; run make in lock-activity-src)
+.config/hypr/plugins/swipesync/swipesync.so
+.config/hypr/scripts/lockmedia/lock-activity
+.config/hypr/scripts/lockmedia/lock-activity-src/ext-idle-notify-v1.*

@@ -4,7 +4,7 @@
     "margin-top": 8,       // gap between the top of the screen and the bar
     "margin-left": 12,     // gap on the left
     "margin-right": 12,    // gap on the right
-    "modules-left": ["custom/power", "custom/dock", "hyprland/workspaces"],
+    "modules-left": ["custom/power", "custom/dock", "cffi/wsbubble"],
     // "modules-center": [],
     "modules-right": ["tray", "bluetooth", "network", "battery", "pulseaudio", "clock", "custom/dashboard"],
 
@@ -27,6 +27,13 @@
         "format" : "⭘ ",
         "tooltip": false,
         "on-click": "wlogout -b 5",
+    },
+
+    // Workspace numbers with one glass bubble that slides, shrinks and pops
+    // (plug-in in ./wsbubble/; "hyprland/workspaces" below is the old version)
+    "cffi/wsbubble": {
+        "module_path": "/home/cristian/.config/waybar/wsbubble/wsbubble.so",
+        "min-workspaces": 5,
     },
 
     "hyprland/workspaces": {
@@ -89,7 +96,7 @@
     },
 
     "clock": {
-        "format": "{:%a %d/%m/%Y ~ %H:%M}",
+        "format": "{:%a %m/%d/%Y ~ %I:%M}",
         "tooltip-format": "<span size='15000'><tt>{calendar}</tt></span>",
         "calendar": {
             "mode": "month",

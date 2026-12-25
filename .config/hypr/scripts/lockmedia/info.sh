@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Lock-screen labels: song title, artist, or the play/pause icon.
-# Usage: info.sh title|artist|playpause
+# Lock-screen labels: song title, "artist - album", or a button icon.
+# Usage: info.sh title|artist|playpause|shuffle|repeat
+#        info.sh next-repeat   switch repeat: off -> all -> one song -> off
 
 # The lock screen reads < > & as formatting, so swap them for safe versions
 escape() { sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; }
@@ -11,9 +12,24 @@ case "$1" in
     title)
         t=$(playerctl metadata --format '{{title}}' 2>/dev/null)
         [ -n "$t" ] || t="Nothing playing"
-        echo "$t" | cut_to 30 | escape ;;
+        echo "$t" | cut_to 28 | escape ;;
     artist)
-        playerctl metadata --format '{{artist}}' 2>/dev/null | cut_to 34 | escape ;;
+        playerctl metadata --format '{{artist}} - {{album}}' 2>/dev/null |
+            sed -e 's/^ - //' -e 's/ - $//' | cut_to 32 | escape ;;
     playpause)
-        if [ "$(playerctl status 2>/dev/null)" = "Playing" ]; then echo "󰏤"; else echo "󰐊"; fi ;;
+        if [ "$(playerctl status 2>/dev/null)" = "Playing" ]; then echo ""; else echo ""; fi ;;
+    shuffle)    # faded when off, like in the notification center
+        if [ "$(playerctl shuffle 2>/dev/null)" = "On" ]; then echo ""; else echo "<span alpha='50%'></span>"; fi ;;
+    repeat)
+        case "$(playerctl loop 2>/dev/null)" in
+            Playlist) echo "" ;;
+            Track) echo " 1" ;;
+            *) echo "<span alpha='50%'></span>" ;;
+        esac ;;
+    next-repeat)
+        case "$(playerctl loop 2>/dev/null)" in
+            None) playerctl loop Playlist ;;
+            Playlist) playerctl loop Track ;;
+            *) playerctl loop None ;;
+        esac ;;
 esac
