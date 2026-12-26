@@ -2,7 +2,13 @@ font-family = JetBrainsMono Nerd Font
 font-size = 13
 
 theme = catppuccin-mocha
-background-opacity = 0.8
+# Clear glass like the top bar (glass.glsl draws the rounded, lit edge)
+background = #0b0b10
+background-opacity = 0.55
+custom-shader = glass.glsl
+custom-shader-animation = false
+window-padding-x = 12
+window-padding-y = 10
 
 keybind = ctrl+shift+v=ignore
 keybind = performable:ctrl+v=paste_from_clipboard
