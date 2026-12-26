@@ -11,15 +11,25 @@ configuration {
 
 @import "~/.config/colors/colors.rasi"
 
+/* "Liquid glass", to match the dock and notification panel: see-through,
+   no white tint, a thin line of light on the rim, a little shade inside. */
 * {
     font: "JetbrainsMono Nerd Font 15";
+
+    glass-text:  rgba(255, 255, 255, 0.92);
+    rim:         rgba(255, 255, 255, 0.38);
+    rim-bright:  rgba(255, 255, 255, 0.60);
+
+    background-color: transparent;
+    text-color:       @glass-text;
 }
 
 #window {
-    background-color: @background;
-    border:           3;
-    border-radius:    6;
-    border-color:     @bordercolor;
+    background-color: rgba(12, 12, 16, 0.60);
+    background-image: linear-gradient(to bottom, rgba(255,255,255,0.09), rgba(255,255,255,0.00), rgba(255,255,255,0.00), rgba(255,255,255,0.00), rgba(255,255,255,0.00), rgba(255,255,255,0.00), rgba(255,255,255,0.00), rgba(0,0,0,0.00), rgba(0,0,0,0.18));
+    border:           1px;
+    border-radius:    24px;
+    border-color:     @rim;
     padding:          15;
     width:            600px;
 }
@@ -27,60 +37,89 @@ configuration {
     lines:        6;
     fixed-height: 0;
     border:       0px;
-    spacing:      2px ;
-    padding:      2px 0px 0px ;
+    spacing:      4px;
+    padding:      10px 0px 0px;
 }
 
 #element {
-    border:        0;
-    border-radius: 8px;
-    padding:       3px;
+    border:        1px;
+    border-color:  transparent;
+    border-radius: 16px;
+    padding:       3px 8px;
 }
 #element.normal.normal {
-    background-color: @background;
-    text-color:       @foreground;
+    background-color: transparent;
+    text-color:       @glass-text;
+}
+#element.normal.active {
+    background-color: transparent;
+    text-color:       @glass-text;
+}
+#element.normal.urgent {
+    background-color: transparent;
+    text-color:       @glass-text;
 }
 #element.alternate.normal {
-    background-color: @background;
-    text-color:       @foreground;
+    background-color: transparent;
+    text-color:       @glass-text;
+}
+#element.alternate.active {
+    background-color: transparent;
+    text-color:       @glass-text;
+}
+#element.alternate.urgent {
+    background-color: transparent;
+    text-color:       @glass-text;
 }
 #element.selected.normal {
-    background-color: @selected-background;
-    text-color:       @foreground;
+    background-color: rgba(255, 255, 255, 0.08);
+    border-color:     @rim-bright;
+    text-color:       @glass-text;
+}
+#element.selected.active {
+    background-color: rgba(255, 255, 255, 0.08);
+    border-color:     @rim-bright;
+    text-color:       @glass-text;
+}
+#element.selected.urgent {
+    background-color: rgba(255, 255, 255, 0.08);
+    border-color:     @rim-bright;
+    text-color:       @glass-text;
 }
 element-text, element-icon {
     size:             45px;
-    background-color: inherit;
+    background-color: transparent;
     text-color:       inherit;
+}
+element-text {
+    vertical-align: 0.5;
 }
 
 #scrollbar {
-    width:        2px ;
+    width:        2px;
     border:       0;
-    handle-width: 8px ;
+    handle-width: 8px;
     padding:      0;
-    handle-color: @select;
+    handle-color: @rim;
 }
 
 #inputbar {
-    children:   [ prompt, textbox-prompt-colon, entry ];
-    spacing:       0;
-    padding:       15px;
-    border:        3px;
-    border-radius: 6px;
-    border-color:  @bordercolor;
+    children:         [ prompt, textbox-prompt-colon, entry ];
+    spacing:          0;
+    padding:          13px 18px;
+    border:           1px;
+    border-radius:    18px;
+    border-color:     @rim;
+    background-color: rgba(255, 255, 255, 0.05);
 }
 #prompt {
     spacing:    0;
-    text-color: @foreground;
 }
 #textbox-prompt-colon {
-    expand:     false;
-    str:        ">";
-    margin:     0px 0.3em 0em 0em ;
-    text-color: @foreground;
+    expand: false;
+    str:    ">";
+    margin: 0px 0.3em 0em 0em;
 }
 #entry {
-    spacing:    0;
-    text-color: @foreground;
+    spacing: 0;
 }
