@@ -17,13 +17,12 @@ if [ -n "$SELECTED_DISPLAY" ]; then
     RAND_X=$((RANDOM % RES))
     RAND_Y=$((RANDOM % HEIGHT))
 
-    # While "changing" exists the top bar's glass fades away, then comes back
-    # made from the new wallpaper.
+    # While "changing" exists the top bar keeps its old glass; the "grow" file
+    # below tells it to spread the new wallpaper in the same growing circle.
     GLASS="$HOME/.cache/liquid"
     IMG="$WALLPAPER_DIR/$SELECTED"
     mkdir -p "$GLASS"
     echo $$ > "$GLASS/changing"
-    sleep 0.2          # the bar's glass starts to fade
 
     awww img "$IMG" \
         --transition-type grow \
@@ -32,6 +31,7 @@ if [ -n "$SELECTED_DISPLAY" ]; then
         --transition-fps 60
 
     cp "$WALLPAPER_DIR/$SELECTED" "$HOME/Pictures/wallpaper.jpg"
+    echo "$RAND_X $RAND_Y 3" > "$GLASS/grow"   # circle centre and seconds
 
     # When the animation is over, the bar draws its new glass
     # (unless another wallpaper was picked in the meantime)
