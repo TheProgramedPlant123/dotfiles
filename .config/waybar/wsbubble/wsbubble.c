@@ -83,7 +83,7 @@ typedef struct {
   guint refresh_id, reconnect_id;
 
   /* the bar's glass (see "the bar's glass" below) */
-  cairo_surface_t *glass;
+  cairo_surface_t *glass, *old_glass; /* old_glass: only while blending */
   GFileMonitor *watch, *wall_watch;
   Pill pill[3];
   float *back;               /* the wallpaper behind the bar, prepared, RGB */
@@ -92,7 +92,7 @@ typedef struct {
   guint pill_tick;
   gint64 pill_us;
   gboolean changing;   /* the wallpaper is being animated */
-  double lens;         /* how strongly the bubble magnifies: 0..1 */
+  double lens;         /* blend from the old glass to the new: 0..1 */
   guint lens_id;
   GtkWidget *top;
   gulong top_draw;
@@ -405,6 +405,18 @@ static void capsule(cairo_t *cr, double x, double y, double w, double h) {
   cairo_close_path(cr);
 }
 
+/* the bar's glass, blending from the old wallpaper's to the new one's */
+static void paint_glass(cairo_t *cr, WS *ws, double x, double y) {
+  if (ws->old_glass) {
+    cairo_set_source_surface(cr, ws->old_glass, x, y);
+    cairo_paint(cr);
+  }
+  if (ws->glass) {
+    cairo_set_source_surface(cr, ws->glass, x, y);
+    cairo_paint_with_alpha(cr, ws->lens);
+  }
+}
+
 /* The bubble is a small clear lens: it shows the bar's own glass picture
  * (made by liquid.py) a little magnified, with light on its rim. No white fill. */
 static void draw_bubble(cairo_t *cr, GtkWidget *w, WS *ws, double x, double y, double bw, double bh) {
@@ -420,13 +432,12 @@ static void draw_bubble(cairo_t *cr, GtkWidget *w, WS *ws, double x, double y, d
   cairo_clip(cr);
   int ox = 0, oy = 0;
   gtk_widget_translate_coordinates(w, gtk_widget_get_toplevel(w), 0, 0, &ox, &oy);
-  if (ws->glass && ws->lens > 0) {
+  if (ws->glass) {
     double cx = x + bw / 2, cy = y + bh / 2;
     cairo_translate(cr, cx, cy);
     cairo_scale(cr, MAGNIFY, MAGNIFY);
     cairo_translate(cr, -cx, -cy);
-    cairo_set_source_surface(cr, ws->glass, -ox, -oy);
-    cairo_paint_with_alpha(cr, ws->lens);
+    paint_glass(cr, ws, -ox, -oy);
   }
   cairo_restore(cr);
 
@@ -526,7 +537,7 @@ static gboolean on_draw(GtkWidget *w, cairo_t *cr, gpointer data) {
  * rounded edge bends the picture like a lens, and light catches the rim. It is
  * drawn here, live, so each pill can change its width. While
  * wallpaper-picker.sh changes the wallpaper (the file "changing" exists) the
- * glass fades away, then comes back with the new picture. */
+ * old glass stays, then blends into the new picture. */
 
 #define EDGE    13.0   /* how wide the rounded edge of the glass is */
 #define BEND    26.0   /* how far the edge bends the picture */
@@ -586,17 +597,17 @@ static void back_load(WS *ws) {
   double iw = gdk_pixbuf_get_width(img), ih = gdk_pixbuf_get_height(img);
   double k = MAX(scr.width / iw, scr.height / ih);
   int w = scr.width, h = MIN(scr.height, ws->bar_y + 100);
-  GdkPixbuf *strip = gdk_pixbuf_new(GDK_COLORSPACE_RGB, FALSE, 8, w, h);
+  GdkPixbuf *strip = gdk_pixbuf_new(GDK_COLORSPACE_RGB, gdk_pixbuf_get_has_alpha(img), 8, w, h);
   gdk_pixbuf_scale(img, strip, 0, 0, w, h, (scr.width - iw * k) / 2,
                    (scr.height - ih * k) / 2, k, k, GDK_INTERP_BILINEAR);
   g_object_unref(img);
 
   float *back = g_new(float, w * h * 3), *light = g_new(float, w * h);
   const guchar *px = gdk_pixbuf_get_pixels(strip);
-  int row = gdk_pixbuf_get_rowstride(strip);
+  int row = gdk_pixbuf_get_rowstride(strip), n = gdk_pixbuf_get_n_channels(strip);
   for (int y = 0; y < h; y++)
     for (int x = 0; x < w; x++)
-      for (int c = 0; c < 3; c++) back[(y * w + x) * 3 + c] = px[y * row + x * 3 + c] / 255.0f;
+      for (int c = 0; c < 3; c++) back[(y * w + x) * 3 + c] = px[y * row + x * n + c] / 255.0f;
   g_object_unref(strip);
 
   blur(back, w, h, 3, 1, 1);
@@ -784,21 +795,19 @@ static gboolean on_top_draw(GtkWidget *top, cairo_t *cr, gpointer data) {
     find_boxes(top, ws);
     pills_retarget(ws);
   }
-  if (ws->glass && ws->lens > 0) {
-    cairo_save(cr);
-    cairo_set_source_surface(cr, ws->glass, 0, 0);
-    cairo_paint_with_alpha(cr, ws->lens);
-    cairo_restore(cr);
-  }
+  cairo_save(cr);
+  paint_glass(cr, ws, 0, 0);
+  cairo_restore(cr);
   return FALSE; /* carry on with the icons and text */
 }
 
 static gboolean lens_step(gpointer data) {
   WS *ws = data;
-  ws->lens = CLAMP(ws->lens + (ws->changing ? -0.12 : 0.06), 0, 1);
+  ws->lens = MIN(ws->lens + 0.06, 1);
   gtk_widget_queue_draw(ws->area);
   if (ws->top) gtk_widget_queue_draw(ws->top);
-  if (ws->lens > 0 && ws->lens < 1) return G_SOURCE_CONTINUE;
+  if (ws->lens < 1) return G_SOURCE_CONTINUE;
+  g_clear_pointer(&ws->old_glass, cairo_surface_destroy);
   ws->lens_id = 0;
   return G_SOURCE_REMOVE;
 }
@@ -810,12 +819,13 @@ static void on_glass_file(GFileMonitor *m, GFile *f, GFile *other, GFileMonitorE
   g_free(path);
   if (changing == ws->changing) return;
   ws->changing = changing;
-  if (!changing) {
-    back_load(ws);
-    glass_paint(ws);
-  }
+  if (changing) return; /* keep showing the old glass */
+  g_clear_pointer(&ws->old_glass, cairo_surface_destroy);
+  ws->old_glass = g_steal_pointer(&ws->glass);
+  ws->lens = 0;
+  back_load(ws);
+  glass_paint(ws);
   if (!ws->lens_id) ws->lens_id = g_timeout_add(16, lens_step, ws);
-  if (ws->top) gtk_widget_queue_draw(ws->top);
 }
 
 static void on_wall_file(GFileMonitor *m, GFile *f, GFile *other, GFileMonitorEvent ev, gpointer data) {
@@ -877,6 +887,7 @@ static void glass_stop(WS *ws) {
     g_object_remove_weak_pointer(G_OBJECT(ws->top), (gpointer *)&ws->top);
   }
   if (ws->glass) cairo_surface_destroy(ws->glass);
+  if (ws->old_glass) cairo_surface_destroy(ws->old_glass);
   g_free(ws->back);
 }
 
