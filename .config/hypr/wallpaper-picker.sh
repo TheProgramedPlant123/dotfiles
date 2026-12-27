@@ -17,15 +17,13 @@ if [ -n "$SELECTED_DISPLAY" ]; then
     RAND_X=$((RANDOM % RES))
     RAND_Y=$((RANDOM % HEIGHT))
 
-    # Paint the top bar's glass into the wallpaper, so the animation below sweeps
-    # through the bar too. While "changing" exists the bar itself is see-through.
+    # While "changing" exists the top bar's glass fades away, then comes back
+    # made from the new wallpaper.
     GLASS="$HOME/.cache/liquid"
     IMG="$WALLPAPER_DIR/$SELECTED"
-    if ~/.config/waybar/liquid.py bar "$IMG"; then
-        IMG="$GLASS/wallpaper.png"
-        echo $$ > "$GLASS/changing"
-        sleep 0.2      # the bar's bubble lets go of the old picture
-    fi
+    mkdir -p "$GLASS"
+    echo $$ > "$GLASS/changing"
+    sleep 0.2          # the bar's glass starts to fade
 
     awww img "$IMG" \
         --transition-type grow \
@@ -35,12 +33,11 @@ if [ -n "$SELECTED_DISPLAY" ]; then
 
     cp "$WALLPAPER_DIR/$SELECTED" "$HOME/Pictures/wallpaper.jpg"
 
-    # When the animation is over, the bar takes its new glass
+    # When the animation is over, the bar draws its new glass
     # (unless another wallpaper was picked in the meantime)
     (
         sleep 3.3
         if [ "$(cat "$GLASS/changing" 2>/dev/null)" = "$$" ]; then
-            mv "$GLASS/bar-next.png" "$GLASS/bar.png"
             rm "$GLASS/changing"
         fi
     ) &

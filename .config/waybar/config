@@ -4,9 +4,9 @@
     "margin-top": 8,       // gap between the top of the screen and the bar
     "margin-left": 12,     // gap on the left
     "margin-right": 12,    // gap on the right
-    "modules-left": ["custom/power", "custom/dock", "cffi/wsbubble"],
-    // "modules-center": [],
-    "modules-right": ["tray", "bluetooth", "network", "battery", "pulseaudio", "clock", "custom/dashboard"],
+    "modules-left": ["clock"],          // time and date
+    "modules-center": ["cffi/wsbubble"],
+    "modules-right": ["custom/dock", "tray", "bluetooth", "network", "battery", "pulseaudio", "custom/power"],
 
     "custom/dashboard": {
         "format": "󰕮 ",

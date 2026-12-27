@@ -140,3 +140,14 @@ window#waybar {
     margin-left: 4px;
     padding: 0 10px 0 14px;
 }
+
+/* ---- Three glass pills: the wsbubble plug-in draws one behind each group ---- */
+.modules-left,
+.modules-center,
+.modules-right {
+    padding: 0 5px;
+}
+#custom-power {
+    margin-left: 1px;
+    padding: 0 12px 0 14px;
+}

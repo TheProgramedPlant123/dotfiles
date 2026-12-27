@@ -12,8 +12,11 @@
  * Waybar config:
  *   "cffi/wsbubble": {
  *       "module_path": "/home/cristian/.config/waybar/wsbubble/wsbubble.so",
- *       "min-workspaces": 5      // always show at least 1..5
+ *       "min-workspaces": 5,     // always show at least 1..5
+ *       "bar-x": 12, "bar-y": 8  // the bar's margin-left and margin-top
  *   }
+ * It also draws the bar's glass: one pill behind each of the left, middle and
+ * right groups, stretching with a spring when a group needs more room.
  * Build: make -C ~/.config/waybar/wsbubble
  */
 #include "waybar_cffi_module.h"
@@ -48,6 +51,13 @@ const size_t wbcffi_version = 2;
 #define K_SIZE  480.0   /* higher = quicker pop */
 #define Z_SIZE  0.36    /* lower = more wobble */
 
+/* one glass pill: its edges (px in the bar) and their speeds */
+typedef struct {
+  GtkWidget *box;
+  double left, right, vleft, vright;
+  gboolean placed;
+} Pill;
+
 typedef struct {
   GtkWidget *area;
   int min_shown, shown;
@@ -74,7 +84,13 @@ typedef struct {
 
   /* the bar's glass (see "the bar's glass" below) */
   cairo_surface_t *glass;
-  GFileMonitor *watch;
+  GFileMonitor *watch, *wall_watch;
+  Pill pill[3];
+  float *back;               /* the wallpaper behind the bar, prepared, RGB */
+  int back_w, back_h;
+  int bar_x, bar_y;          /* where the bar sits on the screen */
+  guint pill_tick;
+  gint64 pill_us;
   gboolean changing;   /* the wallpaper is being animated */
   double lens;         /* how strongly the bubble magnifies: 0..1 */
   guint lens_id;
@@ -445,6 +461,15 @@ static gboolean on_draw(GtkWidget *w, cairo_t *cr, gpointer data) {
   double H = gtk_widget_get_allocated_height(w);
   double ph = H - 2 * PILL_PAD;
 
+  /* while the middle pill is still growing, stay inside it: new numbers
+   * appear as the glass reaches them */
+  Pill *mid = &ws->pill[1];
+  int ax = 0, ay = 0;
+  if (mid->placed && ws->top && gtk_widget_translate_coordinates(w, ws->top, 0, 0, &ax, &ay)) {
+    cairo_rectangle(cr, mid->left - ax, -H, mid->right - mid->left, 3 * H);
+    cairo_clip(cr);
+  }
+
   /* hover glow and urgent workspaces sit under the bubble */
   for (int i = 1; i <= ws->shown; i++) {
     double x = (i - 1) * SLOT_W + (SLOT_W - PILL_W) / 2;
@@ -497,34 +522,272 @@ static gboolean on_draw(GtkWidget *w, cairo_t *cr, gpointer data) {
 }
 
 /* ---------- the bar's glass ----------
- * liquid.py makes the glass as a picture (~/.cache/liquid/bar.png), and this
- * paints it behind the whole bar. The same glass is also painted into the
- * wallpaper. So while wallpaper-picker.sh changes the wallpaper (the file
- * "changing" exists) the bar paints nothing, and the wallpaper's animation
- * shows through it. */
+ * The wallpaper seen through thick clear glass: the middle is see-through, the
+ * rounded edge bends the picture like a lens, and light catches the rim. It is
+ * drawn here, live, so each pill can change its width. While
+ * wallpaper-picker.sh changes the wallpaper (the file "changing" exists) the
+ * glass fades away, then comes back with the new picture. */
+
+#define EDGE    13.0   /* how wide the rounded edge of the glass is */
+#define BEND    26.0   /* how far the edge bends the picture */
+#define FRINGE  0.10   /* tiny rainbow at the edge */
+#define COLOR   1.18   /* colors a bit richer through the glass */
+#define LIGHTEST 0.58  /* darkens the glass only where it is brighter than this */
+#define RIM     0.85   /* strength of the light on the rim */
+#define AA      2      /* samples per pixel each way, for smooth edges */
+#define K_PILL  260.0  /* growing spring: stiffness ... */
+#define Z_PILL  0.68   /* ... and damping (below 1 = a little overshoot) */
 
 static char *glass_path(const char *name) {
   return g_build_filename(g_get_user_cache_dir(), "liquid", name, NULL);
 }
 
-static void glass_load(WS *ws) {
-  char *path = glass_path("bar.png");
-  cairo_surface_t *s = cairo_image_surface_create_from_png(path);
-  g_free(path);
-  if (cairo_surface_status(s) != CAIRO_STATUS_SUCCESS) {
-    cairo_surface_destroy(s);
-    return; /* keep the old one */
+static char *wall_path(void) {
+  return g_build_filename(g_get_home_dir(), "Pictures", "wallpaper.jpg", NULL);
+}
+
+/* average each value with its neighbours, r to each side, along one line */
+static void blur_line(float *v, int n, int stride, int r, float *tmp) {
+  for (int i = 0; i < n; i++) tmp[i] = v[i * stride];
+  double sum = 0;
+  for (int k = -r; k <= r; k++) sum += tmp[CLAMP(k, 0, n - 1)];
+  for (int i = 0; i < n; i++) {
+    v[i * stride] = sum / (2 * r + 1);
+    sum += tmp[MIN(i + r + 1, n - 1)] - tmp[MAX(i - r, 0)];
   }
-  if (ws->glass) cairo_surface_destroy(ws->glass);
-  ws->glass = s;
+}
+
+static void blur(float *v, int w, int h, int channels, int r, int passes) {
+  float *tmp = g_new(float, MAX(w, h));
+  for (int p = 0; p < passes; p++)
+    for (int c = 0; c < channels; c++) {
+      for (int y = 0; y < h; y++) blur_line(v + (y * w) * channels + c, w, channels, r, tmp);
+      for (int x = 0; x < w; x++) blur_line(v + x * channels + c, h, w * channels, r, tmp);
+    }
+  g_free(tmp);
+}
+
+/* cut out the strip of wallpaper behind the bar and tone it for glass */
+static void back_load(WS *ws) {
+  GdkDisplay *d = gdk_display_get_default();
+  GdkMonitor *mon = gdk_display_get_monitor(d, 0);
+  if (ws->top && gtk_widget_get_window(ws->top))
+    mon = gdk_display_get_monitor_at_window(d, gtk_widget_get_window(ws->top));
+  if (!mon) return;
+  GdkRectangle scr;
+  gdk_monitor_get_geometry(mon, &scr);
+
+  char *path = wall_path();
+  GdkPixbuf *img = gdk_pixbuf_new_from_file(path, NULL);
+  g_free(path);
+  if (!img) return; /* keep the old one */
+
+  /* fill the screen the way the wallpaper program does: cover, centred */
+  double iw = gdk_pixbuf_get_width(img), ih = gdk_pixbuf_get_height(img);
+  double k = MAX(scr.width / iw, scr.height / ih);
+  int w = scr.width, h = MIN(scr.height, ws->bar_y + 100);
+  GdkPixbuf *strip = gdk_pixbuf_new(GDK_COLORSPACE_RGB, FALSE, 8, w, h);
+  gdk_pixbuf_scale(img, strip, 0, 0, w, h, (scr.width - iw * k) / 2,
+                   (scr.height - ih * k) / 2, k, k, GDK_INTERP_BILINEAR);
+  g_object_unref(img);
+
+  float *back = g_new(float, w * h * 3), *light = g_new(float, w * h);
+  const guchar *px = gdk_pixbuf_get_pixels(strip);
+  int row = gdk_pixbuf_get_rowstride(strip);
+  for (int y = 0; y < h; y++)
+    for (int x = 0; x < w; x++)
+      for (int c = 0; c < 3; c++) back[(y * w + x) * 3 + c] = px[y * row + x * 3 + c] / 255.0f;
+  g_object_unref(strip);
+
+  blur(back, w, h, 3, 1, 1);
+  for (int i = 0; i < w * h; i++)
+    light[i] = .2126f * back[i * 3] + .7152f * back[i * 3 + 1] + .0722f * back[i * 3 + 2];
+  float *gray = g_memdup2(light, sizeof(float) * w * h);
+  blur(light, w, h, 1, 14, 3);
+  for (int i = 0; i < w * h; i++) {
+    float dim = MIN(1.0f, LIGHTEST / MAX(light[i], 0.001f));
+    for (int c = 0; c < 3; c++)
+      back[i * 3 + c] = CLAMP(gray[i] + (back[i * 3 + c] - gray[i]) * COLOR, 0, 1) * dim;
+  }
+  g_free(gray);
+  g_free(light);
+  g_free(ws->back);
+  ws->back = back;
+  ws->back_w = w;
+  ws->back_h = h;
+}
+
+static float back_at(WS *ws, double x, double y, int c) {
+  x = CLAMP(x - 0.5, 0, ws->back_w - 1.001);
+  y = CLAMP(y - 0.5, 0, ws->back_h - 1.001);
+  int ix = x, iy = y;
+  float fx = x - ix, fy = y - iy;
+  const float *p = ws->back + (iy * ws->back_w + ix) * 3 + c;
+  const float *q = p + ws->back_w * 3;
+  return (p[0] * (1 - fx) + p[3] * fx) * (1 - fy) + (q[0] * (1 - fx) + q[3] * fx) * fy;
+}
+
+/* one pill of glass into the bar-sized picture */
+static void glass_pill(WS *ws, unsigned char *out, int stride, int W, int H,
+                       double x0, double width) {
+  double r = MIN(H, width) / 2;
+  int from = MAX(0, (int)floor(x0)), to = MIN(W, (int)ceil(x0 + width));
+  for (int y = 0; y < H; y++) {
+    guint32 *line = (guint32 *)(out + y * stride);
+    for (int x = from; x < to; x++) {
+      double sum[3] = {0, 0, 0}, cover = 0;
+      for (int sy = 0; sy < AA; sy++)
+        for (int sx = 0; sx < AA; sx++) {
+          double px = x + (sx + .5) / AA - x0, py = y + (sy + .5) / AA;
+          /* distance to the edge (d, inwards) and which way the edge faces */
+          double qx = fabs(px - width / 2) - (width / 2 - r), qy = fabs(py - H / 2.0) - (H / 2.0 - r);
+          double ox = MAX(qx, 0), oy = MAX(qy, 0), far = hypot(ox, oy);
+          double d = r - far - MIN(MAX(qx, qy), 0);
+          double alpha = CLAMP(d * AA + .5, 0, 1);
+          if (alpha <= 0) continue;
+          double nx = far > 1e-4 ? ox / far : (qx > qy), ny = far > 1e-4 ? oy / far : (qx <= qy);
+          nx *= px < width / 2 ? -1 : 1;
+          ny *= py < H / 2.0 ? -1 : 1;
+          double t = CLAMP(1 - d / EDGE, 0, 1);
+          double bend = BEND * (1 - sqrt(CLAMP(1 - t * t, 0, 1)));
+          double shade = exp(-pow((d - 3.5) / 2.5, 2)) * (0.06 + 0.08 * CLAMP(ny, 0, 1));
+          double facing = nx * -0.45 + ny * -0.89;
+          double glint = pow(CLAMP(facing, 0, 1), 1.5) + 0.55 * pow(CLAMP(-facing, 0, 1), 2.5) + 0.10;
+          double shine = CLAMP(CLAMP(1.25 - fabs(d - 0.7) / 0.8, 0, 1) * glint * RIM, 0, 1);
+          for (int c = 0; c < 3; c++) {
+            double amount = 1 + (c - 1) * FRINGE;
+            double v = back_at(ws, ws->bar_x + x0 + px - nx * bend * amount,
+                               ws->bar_y + py - ny * bend * amount, c) * (1 - shade);
+            sum[c] += (v + (1 - v) * shine) * alpha;
+          }
+          cover += alpha;
+        }
+      if (cover <= 0) continue;
+      double n = AA * AA;
+      guint32 a = cover / n * 255 + .5, red = sum[0] / n * 255 + .5,
+              green = sum[1] / n * 255 + .5, blue = sum[2] / n * 255 + .5;
+      line[x] = a << 24 | MIN(red, a) << 16 | MIN(green, a) << 8 | MIN(blue, a);
+    }
+  }
+}
+
+/* redraw the whole bar's glass from where the pills are now */
+static void glass_paint(WS *ws) {
+  if (!ws->top || !ws->back) return;
+  int W = gtk_widget_get_allocated_width(ws->top), H = gtk_widget_get_allocated_height(ws->top);
+  if (W < 2 || H < 2) return;
+  if (!ws->glass || cairo_image_surface_get_width(ws->glass) != W ||
+      cairo_image_surface_get_height(ws->glass) != H) {
+    if (ws->glass) cairo_surface_destroy(ws->glass);
+    ws->glass = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, W, H);
+  }
+  cairo_surface_flush(ws->glass);
+  unsigned char *out = cairo_image_surface_get_data(ws->glass);
+  int stride = cairo_image_surface_get_stride(ws->glass);
+  memset(out, 0, (size_t)stride * H);
+  for (int i = 0; i < 3; i++) {
+    Pill *p = &ws->pill[i];
+    if (p->placed && p->right - p->left >= 8)
+      glass_pill(ws, out, stride, W, H, p->left, p->right - p->left);
+  }
+  cairo_surface_mark_dirty(ws->glass);
+  gtk_widget_queue_draw(ws->top);
+}
+
+/* where a pill wants to be: exactly behind its group of modules */
+static gboolean pill_target(WS *ws, Pill *p, double *l, double *r) {
+  if (!p->box || !ws->top) return FALSE;
+  GtkAllocation al;
+  gtk_widget_get_allocation(p->box, &al);
+  int x = 0, y = 0;
+  if (al.width < 8 || !gtk_widget_translate_coordinates(p->box, ws->top, 0, 0, &x, &y)) {
+    *l = *r = p->placed ? (p->left + p->right) / 2 : 0;
+  } else {
+    *l = x;
+    *r = x + al.width;
+  }
+  return TRUE;
+}
+
+static gboolean pills_step(GtkWidget *w, GdkFrameClock *clock, gpointer data) {
+  WS *ws = data;
+  gint64 now = gdk_frame_clock_get_frame_time(clock);
+  double dt = ws->pill_us ? (now - ws->pill_us) / 1e6 : 1.0 / 60;
+  ws->pill_us = now;
+  if (dt > 0.05) dt = 0.05;
+  gboolean done = TRUE;
+  for (int i = 0; i < 3; i++) {
+    Pill *p = &ws->pill[i];
+    double l, r;
+    if (!pill_target(ws, p, &l, &r)) continue;
+    for (double t = 0; t < dt; t += 1.0 / 480) {
+      double h = MIN(1.0 / 480, dt - t);
+      spring(&p->left, &p->vleft, l, K_PILL, Z_PILL, h);
+      spring(&p->right, &p->vright, r, K_PILL, Z_PILL, h);
+    }
+    if (fabs(p->left - l) < 0.1 && fabs(p->right - r) < 0.1 && fabs(p->vleft) < 1 && fabs(p->vright) < 1) {
+      p->left = l;
+      p->right = r;
+      p->vleft = p->vright = 0;
+    } else {
+      done = FALSE;
+    }
+  }
+  glass_paint(ws);
+  if (!done) return G_SOURCE_CONTINUE;
+  ws->pill_tick = 0;
+  return G_SOURCE_REMOVE;
+}
+
+/* a group of modules changed size: let its pill move there */
+static void pills_retarget(WS *ws) {
+  if (!ws->top) return;
+  gboolean move = FALSE;
+  for (int i = 0; i < 3; i++) {
+    Pill *p = &ws->pill[i];
+    double l, r;
+    if (!pill_target(ws, p, &l, &r)) continue;
+    if (!p->placed) {
+      if (r - l < 8) continue;
+      p->left = l;
+      p->right = r;
+      p->placed = TRUE;
+      move = TRUE;
+    } else if (fabs(p->left - l) > 0.1 || fabs(p->right - r) > 0.1) {
+      move = TRUE;
+    }
+  }
+  if (move && !ws->pill_tick) {
+    ws->pill_us = 0;
+    ws->pill_tick = gtk_widget_add_tick_callback(ws->top, pills_step, ws, NULL);
+  }
+}
+
+static void on_box_size(GtkWidget *box, GtkAllocation *al, gpointer data) { pills_retarget(data); }
+
+static void find_boxes(GtkWidget *w, gpointer data) {
+  WS *ws = data;
+  static const char *names[3] = {"modules-left", "modules-center", "modules-right"};
+  GtkStyleContext *ctx = gtk_widget_get_style_context(w);
+  for (int i = 0; i < 3; i++)
+    if (!ws->pill[i].box && gtk_style_context_has_class(ctx, names[i])) {
+      ws->pill[i].box = w;
+      g_signal_connect(w, "size-allocate", G_CALLBACK(on_box_size), ws);
+      return;
+    }
+  if (GTK_IS_CONTAINER(w)) gtk_container_forall(GTK_CONTAINER(w), find_boxes, ws);
 }
 
 static gboolean on_top_draw(GtkWidget *top, cairo_t *cr, gpointer data) {
   WS *ws = data;
-  if (ws->glass && !ws->changing) {
+  if (!ws->pill[0].box || !ws->pill[1].box || !ws->pill[2].box) {
+    find_boxes(top, ws);
+    pills_retarget(ws);
+  }
+  if (ws->glass && ws->lens > 0) {
     cairo_save(cr);
     cairo_set_source_surface(cr, ws->glass, 0, 0);
-    cairo_paint(cr);
+    cairo_paint_with_alpha(cr, ws->lens);
     cairo_restore(cr);
   }
   return FALSE; /* carry on with the icons and text */
@@ -534,6 +797,7 @@ static gboolean lens_step(gpointer data) {
   WS *ws = data;
   ws->lens = CLAMP(ws->lens + (ws->changing ? -0.12 : 0.06), 0, 1);
   gtk_widget_queue_draw(ws->area);
+  if (ws->top) gtk_widget_queue_draw(ws->top);
   if (ws->lens > 0 && ws->lens < 1) return G_SOURCE_CONTINUE;
   ws->lens_id = 0;
   return G_SOURCE_REMOVE;
@@ -546,9 +810,19 @@ static void on_glass_file(GFileMonitor *m, GFile *f, GFile *other, GFileMonitorE
   g_free(path);
   if (changing == ws->changing) return;
   ws->changing = changing;
-  if (!changing) glass_load(ws);
+  if (!changing) {
+    back_load(ws);
+    glass_paint(ws);
+  }
   if (!ws->lens_id) ws->lens_id = g_timeout_add(16, lens_step, ws);
   if (ws->top) gtk_widget_queue_draw(ws->top);
+}
+
+static void on_wall_file(GFileMonitor *m, GFile *f, GFile *other, GFileMonitorEvent ev, gpointer data) {
+  WS *ws = data;
+  if (ws->changing || ev != G_FILE_MONITOR_EVENT_CHANGES_DONE_HINT) return;
+  back_load(ws);
+  glass_paint(ws);
 }
 
 static void on_realize(GtkWidget *w, gpointer data) {
@@ -557,6 +831,7 @@ static void on_realize(GtkWidget *w, gpointer data) {
   ws->top = gtk_widget_get_toplevel(w);
   g_object_add_weak_pointer(G_OBJECT(ws->top), (gpointer *)&ws->top);
   ws->top_draw = g_signal_connect(ws->top, "draw", G_CALLBACK(on_top_draw), ws);
+  back_load(ws);
   gtk_widget_queue_draw(ws->top);
 }
 
@@ -564,8 +839,13 @@ static void glass_start(WS *ws) {
   char *path = glass_path("changing");
   g_unlink(path); /* left over from an interrupted change */
   g_free(path);
-  glass_load(ws);
   ws->lens = 1;
+  path = wall_path();
+  GFile *wall = g_file_new_for_path(path);
+  g_free(path);
+  ws->wall_watch = g_file_monitor_file(wall, G_FILE_MONITOR_NONE, NULL, NULL);
+  g_object_unref(wall);
+  if (ws->wall_watch) g_signal_connect(ws->wall_watch, "changed", G_CALLBACK(on_wall_file), ws);
   path = glass_path("");
   g_mkdir_with_parents(path, 0755);
   GFile *dir = g_file_new_for_path(path);
@@ -585,11 +865,19 @@ static void glass_stop(WS *ws) {
     g_signal_handlers_disconnect_by_data(ws->watch, ws);
     g_object_unref(ws->watch);
   }
+  if (ws->wall_watch) {
+    g_signal_handlers_disconnect_by_data(ws->wall_watch, ws);
+    g_object_unref(ws->wall_watch);
+  }
+  for (int i = 0; i < 3; i++)
+    if (ws->pill[i].box) g_signal_handlers_disconnect_by_data(ws->pill[i].box, ws);
   if (ws->top) {
+    if (ws->pill_tick) gtk_widget_remove_tick_callback(ws->top, ws->pill_tick);
     g_signal_handler_disconnect(ws->top, ws->top_draw);
     g_object_remove_weak_pointer(G_OBJECT(ws->top), (gpointer *)&ws->top);
   }
   if (ws->glass) cairo_surface_destroy(ws->glass);
+  g_free(ws->back);
 }
 
 /* ---------- mouse ---------- */
@@ -638,8 +926,12 @@ static gboolean on_leave(GtkWidget *w, GdkEventCrossing *ev, gpointer data) {
 void *wbcffi_init(const wbcffi_init_info *info, const wbcffi_config_entry *cfg, size_t n) {
   WS *ws = g_new0(WS, 1);
   ws->min_shown = 5;
+  ws->bar_x = 12;
+  ws->bar_y = 8;
   for (size_t i = 0; i < n; i++)
-    if (!strcmp(cfg[i].key, "min-workspaces")) ws->min_shown = CLAMP(atoi(cfg[i].value), 1, MAXWS);
+    if (!strcmp(cfg[i].key, "bar-x")) ws->bar_x = atoi(cfg[i].value);
+    else if (!strcmp(cfg[i].key, "bar-y")) ws->bar_y = atoi(cfg[i].value);
+    else if (!strcmp(cfg[i].key, "min-workspaces")) ws->min_shown = CLAMP(atoi(cfg[i].value), 1, MAXWS);
   ws->shown = ws->min_shown;
   ws->cancel = g_cancellable_new();
 

@@ -10,6 +10,11 @@ custom-shader-animation = false
 window-padding-x = 12
 window-padding-y = 10
 
+# Blinking box cursor, also at the prompt
+cursor-style = block
+cursor-style-blink = true
+shell-integration-features = no-cursor
+
 keybind = ctrl+shift+v=ignore
 keybind = performable:ctrl+v=paste_from_clipboard
 keybind = ctrl+shift+c=ignore

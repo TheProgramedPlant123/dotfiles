@@ -1,0 +1,37 @@
+{
+    "$schema": "https://raw.githubusercontent.com/JanDeDobbeleer/oh-my-posh/main/themes/schema.json",
+    "blocks": [
+        {
+            "type": "prompt",
+            "alignment": "left",
+            "segments": [
+                {
+                    "type": "python",
+                    "style": "plain",
+                    "foreground": "#9E9E9E",
+                    "properties": { "display_mode": "environment", "home_enabled": true, "folder_name_fallback": false },
+                    "template": "{{ if .Venv }}({{ .Venv }}) {{ end }}"
+                },
+                {
+                    "type": "path",
+                    "style": "plain",
+                    "foreground": "#9E9E9E",
+                    "properties": { "style": "full" },
+                    "template": "{{ if ne .Path \"~\" }}{{ .Path }} {{ end }}"
+                },
+                {
+                    "type": "text",
+                    "style": "plain",
+                    "foreground": "#FFFFFF",
+                    "template": "\uf303 ~>"
+                }
+            ]
+        }
+    ],
+    "transient_prompt": {
+        "foreground": "#9E9E9E",
+        "template": "\uf303 ~> "
+    },
+    "final_space": true,
+    "version": 8
+}

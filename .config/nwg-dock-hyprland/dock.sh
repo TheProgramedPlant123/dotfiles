@@ -15,7 +15,8 @@ launch() {
     # -r stay open  -x windows make room for it  -nolauncher no app-grid button
     # -i icon size  -mb gap above the bottom of the screen
     # (its style is ~/.config/nwg-dock-hyprland/style.css, found automatically)
-    setsid nwg-dock-hyprland -r -x -nolauncher -i 22 -mb 8 \
+    # gray.so turns the app icons gray (rebuild it with: make)
+    setsid env LD_PRELOAD="$DIR/gray.so" nwg-dock-hyprland -r -x -nolauncher -i 22 -mb 8 \
         >/dev/null 2>&1 &
 }
 

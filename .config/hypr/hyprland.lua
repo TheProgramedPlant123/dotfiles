@@ -32,7 +32,7 @@ hl.on("hyprland.start", function ()
     hl.exec_cmd("swaync")
     hl.exec_cmd("~/.config/nwg-dock-hyprland/dock.sh start") -- bottom app dock (if turned on)
     hl.exec_cmd("awww-daemon")
-    hl.exec_cmd("sleep 1 && awww img ~/.cache/liquid/wallpaper.png || awww img ~/Pictures/wallpaper.jpg") -- the first one has the bar's glass painted in
+    hl.exec_cmd("sleep 1 && awww img ~/Pictures/wallpaper.jpg")
 end)
 
 -------------------------------
@@ -61,10 +61,10 @@ hl.config({
     general = {
         gaps_in  = 2, --5--
         gaps_out = 13, --8--
-        border_size = 0,
+        border_size = 2,
         col = {
-            active_border   = { colors = {"rgba(33ccffee)", "rgba(00ff99ee)"}, angle = 45 },
-            inactive_border = "rgba(595959aa)",
+            active_border   = { colors = {"rgba(ffffffd9)", "rgba(ffffff1f)", "rgba(ffffff1f)", "rgba(ffffff8c)"}, angle = 45 },
+            inactive_border = { colors = {"rgba(ffffff80)", "rgba(ffffff14)", "rgba(ffffff14)", "rgba(ffffff4d)"}, angle = 45 },
         },
         resize_on_border = false,
         allow_tearing = false,
@@ -73,8 +73,10 @@ hl.config({
 
     decoration = {
         screen_shader  = os.getenv("HOME") .. "/.config/hypr/shaders/vibrance.frag", -- slightly richer colors
-        rounding       = 1,
-        rounding_power = 1,
+        rounding       = 18,   -- same as the terminal's corners
+        rounding_power = 2,
+        glow = { enabled = true, range = 10, render_power = 2,
+                 color = "rgba(00000066)", color_inactive = "rgba(00000066)" },
         active_opacity   = saved_opacity("hypr_opacity", 0.5),
         inactive_opacity = saved_opacity("hypr_inactive_opacity", 0.5),
         shadow = {
@@ -287,6 +289,9 @@ hl.window_rule({
     move  = "20 monitor_h-120",
     float = true,
 })
+
+-- Ghostty already draws its own rim, so don't give it a second one
+hl.window_rule({ name = "ghostty-own-rim", match = { class = "com.mitchellh.ghostty" }, border_size = 0 })
 
 hl.window_rule({
     name    = "dashboard",

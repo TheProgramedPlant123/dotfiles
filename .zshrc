@@ -108,6 +108,11 @@ setopt interactivecomments
 clear && fastfetch
 
 # Initialize Oh-My-Posh
-eval "$(oh-my-posh init zsh --config ~/.config/ohmyposh/viet.omp.json)"
+# Gray Arch prompt normally; the Super+[ window keeps the color one
+if [[ -n $FASTFETCH_CONFIG ]]; then
+    eval "$(oh-my-posh init zsh --config ~/.config/ohmyposh/viet.omp.json)"
+else
+    eval "$(oh-my-posh init zsh --config ~/.config/ohmyposh/arch-gray.omp.json)"
+fi
 export PATH=$PATH:~/.spicetify
 export PATH=$PATH:~/.spicetify

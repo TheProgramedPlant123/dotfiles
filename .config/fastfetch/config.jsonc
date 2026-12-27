@@ -1,0 +1,49 @@
+{
+    "logo": {
+        "color": {
+            "1": "38;2;255;255;255",
+            "2": "38;2;170;170;170"
+        }
+    },
+    "display": {
+        "color": {
+            "keys": "38;2;220;220;220",
+            "title": "38;2;255;255;255",
+            "separator": "38;2;120;120;120",
+            "output": "38;2;170;170;170"
+        },
+        "percent": {
+            "color": {
+                "green": "38;2;170;170;170",
+                "yellow": "38;2;210;210;210",
+                "red": "38;2;255;255;255"
+            }
+        }
+    },
+    "modules": [
+        "title",
+        "separator",
+        "os",
+        "host",
+        "kernel",
+        "uptime",
+        "packages",
+        "shell",
+        "display",
+        "wm",
+        "theme",
+        "icons",
+        "font",
+        "cursor",
+        "terminal",
+        "terminalfont",
+        "cpu",
+        "gpu",
+        "memory",
+        "swap",
+        "disk",
+        "localip",
+        "battery",
+        "locale"
+    ]
+}
