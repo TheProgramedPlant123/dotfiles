@@ -105,7 +105,16 @@ setopt interactivecomments
 
 
 # Pokemon startup
-clear && fastfetch
+_fetch() { ~/.config/fastfetch/fit.sh "$HOME/.config/fastfetch/config.jsonc" $COLUMNS $LINES }
+clear && _fetch
+# redraw it when the window is resized, until you run your first command
+_fetch_done() { _fetch_over=1 }
+autoload -Uz add-zsh-hook && add-zsh-hook preexec _fetch_done
+TRAPWINCH() {
+    [[ -z $_fetch_over ]] || return 0
+    clear; _fetch
+    zle && zle reset-prompt
+}
 
 # Initialize Oh-My-Posh
 eval "$(oh-my-posh init zsh --config ~/.config/ohmyposh/arch-gray.omp.json)"
