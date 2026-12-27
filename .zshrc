@@ -120,3 +120,6 @@ TRAPWINCH() {
 eval "$(oh-my-posh init zsh --config ~/.config/ohmyposh/arch-gray.omp.json)"
 export PATH=$PATH:~/.spicetify
 export PATH=$PATH:~/.spicetify
+
+export PATH=~/.npm-global/bin:$PATH
+export PATH="$HOME/.local/bin:$PATH"
