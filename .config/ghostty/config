@@ -3,7 +3,13 @@ font-size = 13
 
 theme = catppuccin-mocha
 # Clear glass like the top bar (glass.glsl draws the rounded, lit edge)
-background = #0b0b10
+background = #202020
+# plain grays in place of the theme's bluish ones
+foreground = #d4d4d4
+palette = 0=#484848
+palette = 7=#c0c0c0
+palette = 8=#5e5e5e
+palette = 15=#ababab
 background-opacity = 0.55
 custom-shader = glass.glsl
 custom-shader-animation = false
