@@ -177,6 +177,13 @@ hl.gesture({
     action = "workspace"
 })
 
+hl.config({
+    gestures = {
+        workspace_swipe_distance = 150,  -- default 300; lower = more sensitive
+        workspace_swipe_forever  = true, -- one long swipe can pass several workspaces
+    },
+})
+
 hl.device({
     name        = "epic-mouse-v1",
     sensitivity = -0.5,
