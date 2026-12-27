@@ -199,7 +199,6 @@ hl.device({
 local mainMod = "SUPER"
 
 hl.bind(mainMod .. " + Q", hl.dsp.exec_cmd(terminal))
-hl.bind(mainMod .. " + bracketleft", hl.dsp.exec_cmd("FASTFETCH_CONFIG=~/.config/fastfetch/config-colored.jsonc " .. terminal))
 hl.bind(mainMod .. " + C", hl.dsp.window.close())
 hl.bind(mainMod .. " + Escape", hl.dsp.exec_cmd("wlogout -b 5"))
 hl.bind(mainMod .. " + E", hl.dsp.exec_cmd(fileManager))
@@ -342,3 +341,6 @@ hl.layer_rule({
     blur  = true,
     ignore_alpha = 0.1,
 })
+
+-- Private extras for this computer, if there are any
+pcall(dofile, os.getenv("HOME") .. "/.config/hypr-local.lua")
