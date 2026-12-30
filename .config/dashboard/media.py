@@ -25,7 +25,7 @@ ROSEWATER = "#f5e0dc"
 
 # Spotify if it's running, otherwise any other player (browser, mpv, …)
 PLAYERS = "spotify,%any"
-FIELDS = "{{status}}\t{{playerName}}\t{{artist}}\t{{title}}\t{{position}}\t{{mpris:length}}"
+FIELDS = "{{status}}\t{{playerName}}\t{{artist}}\t{{title}}\t{{position}}\t{{mpris:length}}\t{{volume}}"
 
 # Same gradient as your ~/.config/cava/config
 GRADIENT = ["#94e2d5", "#89dceb", "#74c7ec", "#89b4fa", "#cba6f7", "#f5c2e7", "#eba0ac", "#f38ba8"]
@@ -44,7 +44,8 @@ def playerctl(*args: str, players: str = PLAYERS) -> str:
     result = subprocess.run(
         ["playerctl", "-p", players, *args], capture_output=True, text=True, timeout=3
     )
-    return result.stdout.strip() if result.returncode == 0 else ""
+    # Only the line ending: a live stream's line ends in an empty length, tab included.
+    return result.stdout.rstrip("\n") if result.returncode == 0 else ""
 
 
 def clock(microseconds: int) -> str:
@@ -253,7 +254,9 @@ class Media(Vertical):
     def poll(self) -> None:
         try:
             info = playerctl("metadata", "--format", FIELDS)
-            volume = playerctl("volume", players="spotify")
+            info, _, volume = info.rpartition("\t")
+            if "\tspotify\t" not in info:  # another player's volume, so ask Spotify itself
+                volume = playerctl("volume", players="spotify")
         except (OSError, subprocess.TimeoutExpired):
             info = volume = ""
         try:
@@ -340,7 +343,11 @@ class Media(Vertical):
             )
         except OSError:
             return  # cava not installed: just no visualizer
+        last = None
         for line in self.cava.stdout:
+            if line == last or not self.display:
+                continue  # silence sends the same bars over and over; folded away shows none
+            last = line
             values = [int(v) for v in line.strip().strip(";").split(";") if v.isdigit()]
             if len(values) == BARS:
                 try:
@@ -353,18 +360,24 @@ class Media(Vertical):
         step = len(BLOCKS) - 1
         bars = Text(no_wrap=True)
         for row in reversed(range(ROWS)):
+            run, style = "", ""  # neighbours of one colour are added together, which draws faster
             for value in values:
                 fill = max(0, min(step, value - row * step))
                 if fill:
-                    bars.append(BLOCKS[fill] * 2, style=height_colour(row * step + fill))
+                    cell, colour = BLOCKS[fill] * 2, height_colour(row * step + fill)
                 elif row == 0:
-                    bars.append("▁▁", style=SURFACE)  # quiet: a faint baseline
+                    cell, colour = "▁▁", SURFACE  # quiet: a faint baseline
                 else:
-                    bars.append("  ")
-                bars.append(" ")
+                    cell, colour = "  ", style  # blank, so any colour will do
+                if colour != style:
+                    bars.append(run, style=style)
+                    run, style = "", colour
+                run += cell + " "
+            bars.append(run, style=style)
             if row:
                 bars.append("\n")
-        self.query_one("#cava", Static).update(bars)
+        # The size never changes, so skip the slow whole-window layout step.
+        self.query_one("#cava", Static).update(bars, layout=False)
 
     def on_unmount(self) -> None:
         cava = getattr(self, "cava", None)

@@ -1,13 +1,13 @@
 """Weather panel: Salt Lake City from Open-Meteo, cached for offline use."""
 
 import json
+import threading
 import urllib.request
 from datetime import datetime
 from pathlib import Path
 
 from rich.table import Table
 from rich.text import Text
-from textual import work
 from textual.widgets import Static
 
 # Catppuccin Mocha
@@ -115,8 +115,11 @@ class Weather(Static):
         self.refresh_weather()
         self.set_interval(REFRESH_SECONDS, self.refresh_weather)
 
-    @work(thread=True, exclusive=True)
     def refresh_weather(self) -> None:
+        # A daemon thread, so closing never waits for a slow network.
+        threading.Thread(target=self.load, args=(self.app,), daemon=True).start()
+
+    def load(self, app) -> None:
         try:
             content = render(fetch(), offline=False)
         except Exception:
@@ -125,4 +128,7 @@ class Weather(Static):
                 render(cached, offline=True) if cached
                 else Text("offline — no saved\nreading yet", style=SUBTEXT)
             )
-        self.app.call_from_thread(self.update, content)
+        try:
+            app.call_from_thread(self.update, content)
+        except RuntimeError:
+            pass  # the dashboard closed in the meantime

@@ -74,7 +74,10 @@ scrollbar slider { background: rgba(108, 112, 134, 0.5); min-width: 4px; border-
 
 
 def nmcli(*args: str, timeout: int = 45) -> subprocess.CompletedProcess:
-    return subprocess.run(["nmcli", *args], capture_output=True, text=True, timeout=timeout)
+    try:
+        return subprocess.run(["nmcli", *args], capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:  # report it as a failure, or the menu stays on "Connecting…"
+        return subprocess.CompletedProcess(args, 1, "", "Error: It took too long, try again")
 
 
 def fields(line: str) -> list[str]:
