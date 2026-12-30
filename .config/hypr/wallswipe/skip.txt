@@ -1,0 +1,71 @@
+# Wallpaper Engine wallpapers to leave out of the swipe: the number from the
+# wallpaper's Steam page address, then a note. Run start.sh after a change.
+2440966508 Berserk Guts (4k): grey
+3047405322 SandBlack [4k]: half white
+3216242451 Final Demons [4K]: a stray rectangle
+2156479578 Customisable Topographic Background: streaks
+2700278632 Purple topograph: streaks
+3414847823 avionics: missing text
+3483582101 Mystical Landscape 4k: cut-off clock
+3426511645 Windows 95: empty windows
+3100006029 TIDES ORANGE: grey strip
+2441999027 evangelion red night: grey strip
+2947302287 Angled Waves: grey strip
+# Not wanted (picked by hand)
+2986139506 [Berserk] Guts
+1441494705 Berserk - Guts
+1934211737 Berserk - My Brother
+2864279964 Berserk // Berserker Armor
+2641311722 Berserk Eclipse
+2103802501 Berserk guts
+3024089275 Black and white #1
+2791515879 Black and White Japanese
+3000357934 Blade Runner 2049 Orange (Depth)
+2821407073 BloodMoon Japan 4k - M2K HYBRID {MouseMods & BisBisWas}
+973101892 dark blue galexy
+3353949230 Dark Fantasy Castle
+3755078205 Dark Leaf | northway.
+2925615514 Disaster | End of Evangelion Edit (by coolguytoughguy17)
+3464435883 DORFic3
+3762562814 Edit Evangelion
+3613882926 end of evangelion
+1626467688 Evangelion Berserk Mode
+3391361960 evangelion edit
+3046283437 Flipper 01
+3141421197 GraspOfTheAbyss
+1896402310 Griffith The Advent - Berserk [4k]
+2786840680 Guts Berserk Armor
+3019629078 Guts Berserk Armor
+2587244631 Hotline Miami: The Last Moment
+1423216283 I Have No Mouth and I Must Scream
+2935272802 Lo-fi City by VISUALDON
+3669789896 Lost Landscape 2 | northway.
+3745556164 Memory System ｜ Ambient Swim ｜ Liquid DnB, Jungle, Breakcore [H1d_aEantvc]
+3705438285 MLP:FiM Frutiger Aero
+2380041786 Nature - Orange
+2349177490 Night City Streets (3440x1440)
+3760348945 Ouroboros spinning
+3614587863 Pastel Pink Winter Graveyard / Aesthetic Pink Setup Girly Kawaii Moe Snow Faded
+1744169535 Purple Stuff
+3258108129 R34 skyline Sakura
+2099633792 Red Chinese Dragon 2K
+1671633837 Red Madusa
+2553763465 Retro Terminal Hacking
+3133345988 Retro-Futuristic Subway Station
+1665116234 Revolving Vegvisir Orange
+2728354708 Romania 2022 ( Romania Drip / WTF Romania )
+3317702323 Samurai's paradise
+2555206224 SciFi HUD
+2578627738 Simple Green/Blue Tunnel Loop
+1985451517 Snake Spin
+2977775127 Stray - Neon City
+2960454054 TemplarAssasin <4k>
+2100089566 The Berserker
+2823853931 Tokyo Cityscape
+3115349801 UI toggle wallpaper
+2006147872 UI2
+2973590816 Wall of the Abyss [4K]
+2531810451 Windows 11 Customizable
+3535196164 Windows 11 Orange
+3787236022 像素方块的硬核才是王道
+2030846178 도기코기 Doggie Corgi

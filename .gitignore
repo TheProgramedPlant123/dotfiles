@@ -23,3 +23,7 @@ __pycache__/
 
 # Build output (rebuild with make in .config/nwg-dock-hyprland)
 .config/nwg-dock-hyprland/gray.so
+
+# Build output (start.sh rebuilds them)
+.config/hypr/wallswipe/wallswipe
+.config/hypr/wallswipe/slide.so

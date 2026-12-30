@@ -1,0 +1,17 @@
+# Heavy Wallpaper Engine scenes to play as a lighter copy (see lighten() in
+# library.py): the number from the wallpaper's Steam page address, then a note.
+# Run start.sh after a change, and check that it still looks right.
+2593720251 Oni Mask by Chun Lo: 17 -> 30 pictures per second
+2935453162 griffith - Berserk: 24 -> 30 pictures per second
+2932338913 [Berserk] Black Swordsman Guts: 83% -> 35% of the graphics chip
+2352407539 Aesthetic Gas Station: 64% -> 41% of the graphics chip
+1817757506 Everlasting Night: 55% -> 39% of the graphics chip
+1374654771 Firewatch Orange: 32% -> 22% of the graphics chip
+2054446200 Orange Firewatch: 27% -> 20% of the graphics chip
+2230587493 Orange Firewatch Wallpaper: 28% -> 20% of the graphics chip
+2276936117 purple: 20% -> 18% of the graphics chip
+2429375311 purple road sky (4k): 38% -> 20% of the graphics chip
+2031567480 Red Night Rainy City: 27% -> 23% of the graphics chip
+3364309420 The End of Evangelion - Lilith: 30% -> 25% of the graphics chip
+1944140176 The Witcher Red: 25% -> 19% of the graphics chip
+3643860340 YessirSupra Knight in Roses: 31% -> 22% of the graphics chip

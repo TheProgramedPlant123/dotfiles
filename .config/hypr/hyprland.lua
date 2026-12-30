@@ -33,6 +33,7 @@ hl.on("hyprland.start", function ()
     hl.exec_cmd("~/.config/nwg-dock-hyprland/dock.sh start") -- bottom app dock (if turned on)
     hl.exec_cmd("awww-daemon")
     hl.exec_cmd("sleep 1 && awww img ~/Pictures/wallpaper.jpg")
+    hl.exec_cmd("~/.config/hypr/wallswipe/start.sh") -- 3-finger swipe up/down changes the wallpaper
 end)
 
 -------------------------------
@@ -178,6 +179,10 @@ hl.gesture({
     direction = "horizontal",
     action = "workspace"
 })
+
+-- 3 fingers up / down: next / previous wallpaper, with the ASCII band
+-- (pcall: if that file is missing or broken, the rest of this config, keys included, still loads)
+pcall(dofile, os.getenv("HOME") .. "/.config/hypr/wallswipe/gesture.lua")
 
 hl.config({
     gestures = {
