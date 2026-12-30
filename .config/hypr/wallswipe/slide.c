@@ -5,12 +5,25 @@
  * its layer just below the screen and moves it when player.c says so on the
  * socket LIVE_FD: "S" show, "H" hide. Answers: "h" once there is a layer that
  * obeys, "d" when it has drawn a few pictures, "k" when a move was sent.
+ *
+ * It also gives the bar's glass the top of every picture that is on screen.
  */
+#define _GNU_SOURCE
+#include "strip.h"
+#include <EGL/egl.h>
+#include <GL/glcorearb.h>
+#include <dlfcn.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <stdarg.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
 #include <unistd.h>
 #include <wayland-client.h>
 
@@ -119,4 +132,132 @@ struct wl_proxy *wl_proxy_marshal_flags(struct wl_proxy *p, uint32_t op, const s
     if (!pthread_create(&t, NULL, orders, NULL)) answer('h');
   }
   return r;
+}
+
+/* ---------- the top of each picture, for the bar's glass ---------- */
+
+#define GL(X) \
+  X(PFNGLGETINTEGERVPROC, glGetIntegerv) X(PFNGLGENBUFFERSPROC, glGenBuffers) X(PFNGLBINDBUFFERPROC, glBindBuffer) \
+  X(PFNGLBUFFERDATAPROC, glBufferData) X(PFNGLREADPIXELSPROC, glReadPixels) X(PFNGLPIXELSTOREIPROC, glPixelStorei) \
+  X(PFNGLBINDFRAMEBUFFERPROC, glBindFramebuffer) X(PFNGLMAPBUFFERRANGEPROC, glMapBufferRange) \
+  X(PFNGLUNMAPBUFFERPROC, glUnmapBuffer)
+#define DECLARE(type, name) static type name##_;
+GL(DECLARE)
+
+static Strip *live;
+static int bar = -1;
+static GLuint buffer;
+
+static char *runtime(char *out, size_t n, const char *name) {
+  const char *dir = getenv("XDG_RUNTIME_DIR");
+  return dir && snprintf(out, n, "%s/%s", dir, name) < (int)n ? out : NULL;
+}
+
+static int bar_there(void) { /* else reading the picture back is for nothing */
+  static unsigned tries;
+  struct sockaddr_un at = {.sun_family = AF_UNIX};
+  if (bar >= 0) return 1;
+  if (tries++ % 30 || !runtime(at.sun_path, sizeof at.sun_path, "wallswipe-bar")) return 0; /* about once a second */
+  bar = socket(AF_UNIX, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+  if (bar >= 0 && connect(bar, (struct sockaddr *)&at, sizeof at)) {
+    close(bar);
+    bar = -1;
+  }
+  return bar >= 0;
+}
+
+static int live_open(int w, int h) {
+  char path[256];
+  struct stat st;
+  if (live) return live->w == (guint32)w && live->h == (guint32)h;
+  int f = runtime(path, sizeof path, "wallswipe-live") ? open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0600) : -1;
+  if (f < 0) return 0;
+  off_t size = LIVE_BYTES(w, h);
+  /* never make it smaller: the bar may be reading it */
+  if (!fstat(f, &st) && (st.st_size >= size || !ftruncate(f, size))) {
+    void *at = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, f, 0);
+    if (at != MAP_FAILED) {
+      live = at;
+      live->w = w;
+      live->h = h;
+      live->magic = STRIP_MAGIC;
+    }
+  }
+  close(f);
+  return live != NULL;
+}
+
+/* ask for the top rows; the graphics chip copies them when the picture is done */
+static int live_ask(EGLDisplay d, EGLSurface s, int *w, int *h) {
+  static int gl; /* 1 ready, -1 not possible */
+  EGLint sw = 0, sh = 0;
+  if (!layer || hidden || gl < 0 || !bar_there()) return 0;
+  if (!gl) {
+#define FIND(type, name) name##_ = (type)eglGetProcAddress(#name);
+    GL(FIND)
+#define MISSING(type, name) || !name##_
+    gl = 0 GL(MISSING) ? -1 : 1;
+    if (gl < 0) return 0;
+  }
+  eglQuerySurface(d, s, EGL_WIDTH, &sw);
+  eglQuerySurface(d, s, EGL_HEIGHT, &sh);
+  *w = sw;
+  *h = sh < STRIP_ROWS ? sh : STRIP_ROWS;
+  if (sw < 1 || sh < 1 || !live_open(*w, *h)) return 0;
+
+  GLint pack, frm, align, row, skip_x, skip_y;
+  glGetIntegerv_(GL_PIXEL_PACK_BUFFER_BINDING, &pack);
+  glGetIntegerv_(GL_READ_FRAMEBUFFER_BINDING, &frm);
+  glGetIntegerv_(GL_PACK_ALIGNMENT, &align);
+  glGetIntegerv_(GL_PACK_ROW_LENGTH, &row);
+  glGetIntegerv_(GL_PACK_SKIP_PIXELS, &skip_x);
+  glGetIntegerv_(GL_PACK_SKIP_ROWS, &skip_y);
+  if (!buffer) glGenBuffers_(1, &buffer);
+  glBindBuffer_(GL_PIXEL_PACK_BUFFER, buffer);
+  glBufferData_(GL_PIXEL_PACK_BUFFER, (GLsizeiptr)*w * *h * 4, NULL, GL_STREAM_READ);
+  glBindFramebuffer_(GL_READ_FRAMEBUFFER, 0);
+  glPixelStorei_(GL_PACK_ALIGNMENT, 4);
+  glPixelStorei_(GL_PACK_ROW_LENGTH, 0);
+  glPixelStorei_(GL_PACK_SKIP_PIXELS, 0);
+  glPixelStorei_(GL_PACK_SKIP_ROWS, 0);
+  glReadPixels_(0, sh - *h, *w, *h, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+  glPixelStorei_(GL_PACK_ALIGNMENT, align);
+  glPixelStorei_(GL_PACK_ROW_LENGTH, row);
+  glPixelStorei_(GL_PACK_SKIP_PIXELS, skip_x);
+  glPixelStorei_(GL_PACK_SKIP_ROWS, skip_y);
+  glBindFramebuffer_(GL_READ_FRAMEBUFFER, frm);
+  glBindBuffer_(GL_PIXEL_PACK_BUFFER, pack);
+  return 1;
+}
+
+static void live_give(int w, int h) {
+  GLint pack;
+  glGetIntegerv_(GL_PIXEL_PACK_BUFFER_BINDING, &pack);
+  glBindBuffer_(GL_PIXEL_PACK_BUFFER, buffer);
+  size_t line = (size_t)w * 4;
+  const char *in = glMapBufferRange_(GL_PIXEL_PACK_BUFFER, 0, line * h, GL_MAP_READ_BIT);
+  if (in) {
+    int seq = g_atomic_int_get(&live->seq) + 1;
+    char *out = (char *)(live + 1) + (seq & 1) * line * h;
+    for (int y = 0; y < h; y++) memcpy(out + y * line, in + (h - 1 - y) * line, line); /* OpenGL counts from below */
+    glUnmapBuffer_(GL_PIXEL_PACK_BUFFER);
+    g_atomic_int_set(&live->seq, seq);
+    if (send(bar, "", 1, MSG_NOSIGNAL) < 0 && errno != EAGAIN && errno != EINTR) { /* the bar has gone */
+      close(bar);
+      bar = -1;
+    }
+  }
+  glBindBuffer_(GL_PIXEL_PACK_BUFFER, pack);
+}
+
+/* the player's "this picture is finished" */
+EGLBoolean eglSwapBuffers(EGLDisplay d, EGLSurface s) {
+  static EGLBoolean (*real)(EGLDisplay, EGLSurface);
+  int w, h;
+  if (!real) real = (EGLBoolean(*)(EGLDisplay, EGLSurface))dlsym(RTLD_NEXT, "eglSwapBuffers");
+  if (!real) return EGL_FALSE;
+  int asked = live_ask(d, s, &w, &h);
+  EGLBoolean ok = real(d, s);
+  if (asked) live_give(w, h); /* the picture is on its way already, so this doesn't hold it up */
+  return ok;
 }

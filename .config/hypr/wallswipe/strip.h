@@ -15,3 +15,8 @@ typedef struct {
 } Strip;
 
 #define STRIP_BYTES(w, h) (sizeof(Strip) + (gsize)(w) * (h) * 4)
+
+/* The same rows of a live wallpaper, for as long as it moves. slide.c writes
+ * them, picture number seq into half seq & 1, and then pokes the bar.
+ * File: $XDG_RUNTIME_DIR/wallswipe-live; the bar listens on .../wallswipe-bar */
+#define LIVE_BYTES(w, h) (sizeof(Strip) + 2 * (gsize)(w) * (h) * 4)

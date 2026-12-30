@@ -8,9 +8,9 @@ wallswipe: $(SRC) order.h motion.h player.h strip.h slide.so
 	$(CC) $(CFLAGS) -o $@.tmp $(SRC) $(LDLIBS)
 	mv $@.tmp $@
 
-# goes into the wallpaper player, to keep loaded ones out of sight
-slide.so: slide.c
-	$(CC) -O2 -Wall -shared -fPIC -o $@.tmp $< -lwayland-client -lpthread
+# goes into the wallpaper player, to keep loaded ones out of sight and show the bar what is on
+slide.so: slide.c strip.h
+	$(CC) -O2 -Wall -shared -fPIC $(shell pkg-config --cflags glib-2.0) -o $@.tmp $< -lwayland-client -lEGL -lpthread
 	mv $@.tmp $@
 
 PLAY = $(addprefix play-,play quick fail battery scene near odd breathe deaf slow web)

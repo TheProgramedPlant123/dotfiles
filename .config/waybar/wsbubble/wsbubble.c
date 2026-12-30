@@ -23,9 +23,12 @@
 
 #include <gio/gio.h>
 #include <gio/gunixsocketaddress.h>
+#include <glib-unix.h>
 #include <fcntl.h>
 #include <sys/mman.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
 #include <unistd.h>
 #include "../../hypr/wallswipe/strip.h"
 #include <glib/gstdio.h>
@@ -113,6 +116,13 @@ typedef struct {
   guint strip_tick;
   int strip_seq;
   gint64 strip_new_us, strip_done_us;
+  /* a live wallpaper (see live_glass) */
+  Strip *live;
+  gsize live_size;
+  int live_fd;
+  guint live_id, live_end;
+  gint64 live_us;
+  gboolean live_on;          /* the glass shows one of its pictures */
   GtkWidget *top;
   gulong top_draw;
 } WS;
@@ -553,7 +563,8 @@ static gboolean on_draw(GtkWidget *w, cairo_t *cr, gpointer data) {
 #define COLOR   1.18   /* colors a bit richer through the glass */
 #define LIGHTEST 0.58  /* darkens the glass only where it is brighter than this */
 #define RIM     0.85   /* strength of the light on the rim */
-#define AA      2      /* samples per pixel each way, for smooth edges */
+#define AA      2      /* samples per pixel each way, for smooth edges ... */
+#define CALM    8.0    /* ... up to this far in; the picture hardly bends after that, and one will do */
 #define K_PILL  260.0  /* growing spring: stiffness ... */
 #define Z_PILL  0.68   /* ... and damping (below 1 = a little overshoot) */
 
@@ -634,6 +645,71 @@ static void back_set(WS *ws, float *back, int w, int h) {
   ws->back_h = h;
 }
 
+/* The same for one picture of a live wallpaper, but quick, as there are 30 a
+ * second: only the rows y0..y1 and columns x0..x1 that glass covers, and the
+ * brightness around each spot comes from blocks of CELL x CELL pixels (every
+ * other row of them). px: back_w x back_h, RGBA. */
+#define CELL 4
+#define FAR  48 /* pixels: brightness from further away doesn't count */
+static void back_live(WS *ws, const guchar *px, int x0, int x1, int y0, int y1) {
+  int w = ws->back_w, h = ws->back_h;
+  x0 = CLAMP(x0, 0, w), x1 = CLAMP(x1, x0, w), y0 = CLAMP(y0, 0, h), y1 = CLAMP(y1, y0, h);
+  if (x0 == x1 || y0 == y1 || w < 2) return;
+  int cx0 = MAX(0, x0 - FAR) / CELL, cx1 = (MIN(w, x1 + FAR) + CELL - 1) / CELL;
+  int cw = cx1 - cx0, ch = (h + CELL - 1) / CELL;
+  float *light = g_new(float, cw * ch);
+  for (int cy = 0; cy < ch; cy++)
+    for (int i = 0; i < cw; i++) {
+      int from = (cx0 + i) * CELL, to = MIN(w, from + CELL), end = MIN(h, (cy + 1) * CELL), sum = 0, n = 0;
+      for (int y = cy * CELL + (cy & 1); y < end; y += 2)
+        for (int x = from; x < to; x++, n++) {
+          const guchar *p = px + ((gsize)y * w + x) * 4;
+          sum += 2126 * p[0] + 7152 * p[1] + 722 * p[2];
+        }
+      light[cy * cw + i] = n ? sum / (2550000.0f * n) : cy ? light[(cy - 1) * cw + i] : 0;
+    }
+  blur(light, cw, ch, 1, 3, 3); /* as wide as 14 pixels in back_set */
+
+  int n = x1 - x0;
+  float *line = g_new(float, n * 3 * 3), *dim = g_new(float, n);
+  for (int y = y0 - 1; y <= y1; y++) { /* each spot averaged with its 8 neighbours */
+    const guchar *p = px + ((gsize)CLAMP(y, 0, h - 1) * w + x0) * 4;
+    float *to = line + (y + 3) % 3 * n * 3;
+    int first = x0 == 0, last = n - (x1 == w);
+    for (int x = first; x < last; x++)
+      for (int c = 0; c < 3; c++) to[x * 3 + c] = p[x * 4 - 4 + c] + p[x * 4 + c] + p[x * 4 + 4 + c];
+    for (int c = 0; c < 3; c++) { /* at the edge of the screen it counts double */
+      if (first) to[c] = 2 * p[c] + p[(n > 1) * 4 + c];
+      if (last < n) to[last * 3 + c] = 2 * p[last * 4 + c] + p[last * 4 - 4 + c];
+    }
+    int mid = y - 1; /* its three lines are there now */
+    if (mid < y0) continue;
+
+    float v = CLAMP((mid + .5f) / CELL - .5f, 0, ch - 1);
+    int cy = MIN((int)v, MAX(0, ch - 2)), down = ch > 1 ? cw : 0, right = cw > 1;
+    float fv = v - cy;
+    for (int x = 0; x < n; x++) {
+      float u = CLAMP((x0 + x + .5f) / CELL - .5f - cx0, 0, cw - 1);
+      int i = MIN((int)u, MAX(0, cw - 2));
+      const float *l = light + cy * cw + i;
+      float fu = u - i;
+      float around = (l[0] * (1 - fu) + l[right] * fu) * (1 - fv) + (l[down] * (1 - fu) + l[down + right] * fu) * fv;
+      dim[x] = MIN(1.0f, LIGHTEST / MAX(around, 0.001f));
+    }
+    const float *a = line, *b = a + n * 3, *d = b + n * 3;
+    float *out = ws->back + ((gsize)mid * w + x0) * 3;
+    for (int x = 0; x < n; x++) {
+      float rgb[3];
+      for (int c = 0; c < 3; c++) rgb[c] = (a[x * 3 + c] + b[x * 3 + c] + d[x * 3 + c]) * (1 / (9 * 255.0f));
+      float gray = .2126f * rgb[0] + .7152f * rgb[1] + .0722f * rgb[2];
+      for (int c = 0; c < 3; c++) out[x * 3 + c] = CLAMP(gray + (rgb[c] - gray) * (float)COLOR, 0, 1) * dim[x];
+    }
+  }
+  g_free(dim);
+  g_free(line);
+  g_free(light);
+}
+
 static gboolean back_screen(WS *ws, GdkRectangle *scr) {
   GdkDisplay *d = gdk_display_get_default();
   GdkMonitor *mon = gdk_display_get_monitor(d, 0);
@@ -681,36 +757,44 @@ static void back_load(WS *ws) {
   back_set(ws, back, scr.width, BACK_H(ws, scr));
 }
 
-static inline float back_at(WS *ws, float x, float y, int c) {
-  x = CLAMP(x - 0.5f, 0, ws->back_w - 1.001f);
-  y = CLAMP(y - 0.5f, 0, ws->back_h - 1.001f);
-  int ix = x, iy = y;
-  float fx = x - ix, fy = y - iy;
-  const float *p = ws->back + (iy * ws->back_w + ix) * 3 + c;
-  const float *q = p + ws->back_w * 3;
-  return (p[0] * (1 - fx) + p[3] * fx) * (1 - fy) + (q[0] * (1 - fx) + q[3] * fx) * fy;
-}
-
 /* How light goes through one spot of a pill: where each colour comes from in
  * the wallpaper, and the light on the rim. It only depends on the pill's shape,
  * so it is worked out once and kept until the pill changes its width. */
 typedef struct {
-  float x[3], y[3];
-  float keep, shine, alpha;
-} Ray;
+  int at;                /* green's place in ws->back (its upper left neighbour) */
+  gint16 red, blue;      /* and theirs, counted from there */
+  guint8 fx[3], fy[3];   /* how far on to the next neighbour, in 256ths */
+  float keep;            /* how much of it arrives */
+} Ray; /* small, or a picture's worth of them doesn't fit in the processor's cache */
+
+/* what a whole pixel gets, besides what comes from the wallpaper */
+typedef struct {
+  float shine;
+  guint32 alpha;
+} Spot;
 
 struct Lens {
   double x0, width;
-  int H, from, to;
+  int H, from, to, back_w, back_h;
   int *first;  /* per pixel: its first ray (one extra at the end) */
+  Spot *spot;  /* per pixel */
   Ray *ray;
 };
 
 static void lens_free(Lens *l) {
   if (!l) return;
   g_free(l->first);
+  g_free(l->spot);
   g_free(l->ray);
   g_free(l);
+}
+
+/* one colour's light comes from x, y in the wallpaper; returns its place there */
+static int ray_aim(WS *ws, Ray *q, int c, double x, double y) {
+  int ix = CLAMP(x - 0.5, 0, ws->back_w - 1.01) * 256, iy = CLAMP(y - 0.5, 0, ws->back_h - 1.01) * 256;
+  q->fx[c] = ix & 255;
+  q->fy[c] = iy & 255;
+  return ((iy >> 8) * ws->back_w + (ix >> 8)) * 3 + c;
 }
 
 static Lens *lens_new(WS *ws, int W, int H, double x0, double width) {
@@ -722,14 +806,21 @@ static Lens *lens_new(WS *ws, int W, int H, double x0, double width) {
   l->H = H;
   l->from = from;
   l->to = to;
+  l->back_w = ws->back_w;
+  l->back_h = ws->back_h;
   l->first = g_new(int, (gsize)(to - from) * H + 1);
+  l->spot = g_new(Spot, (gsize)(to - from) * H + 1);
   l->ray = g_new(Ray, (gsize)(to - from) * H * AA * AA + 1);
   for (int y = 0, i = 0; y < H; y++)
     for (int x = from; x < to; x++, i++) {
       l->first[i] = n;
-      for (int sy = 0; sy < AA; sy++)
-        for (int sx = 0; sx < AA; sx++) {
-          double px = x + (sx + .5) / AA - x0, py = y + (sy + .5) / AA;
+      float cover = 0, light = 0;
+      double mid_x = fabs(x + .5 - x0 - width / 2) - (width / 2 - r), mid_y = fabs(y + .5 - H / 2.0) - (H / 2.0 - r);
+      int aa = r - hypot(MAX(mid_x, 0), MAX(mid_y, 0)) - MIN(MAX(mid_x, mid_y), 0) > CALM ? 1 : AA;
+      float part = 1.0f / (aa * aa);
+      for (int sy = 0; sy < aa; sy++)
+        for (int sx = 0; sx < aa; sx++) {
+          double px = x + (sx + .5) / aa - x0, py = y + (sy + .5) / aa;
           /* distance to the edge (d, inwards) and which way the edge faces */
           double qx = fabs(px - width / 2) - (width / 2 - r), qy = fabs(py - H / 2.0) - (H / 2.0 - r);
           double ox = MAX(qx, 0), oy = MAX(qy, 0), far = hypot(ox, oy);
@@ -737,12 +828,14 @@ static Lens *lens_new(WS *ws, int W, int H, double x0, double width) {
           double alpha = CLAMP(d * AA + .5, 0, 1);
           if (alpha <= 0) continue;
           Ray *q = &l->ray[n++];
+          int at[3];
+          cover += alpha * part;
           if (d >= EDGE) { /* flat glass: straight through, no light on it */
-            *q = (Ray){.keep = 1, .alpha = alpha};
-            for (int c = 0; c < 3; c++) {
-              q->x[c] = ws->bar_x + x0 + px;
-              q->y[c] = ws->bar_y + py;
-            }
+            for (int c = 0; c < 3; c++) at[c] = ray_aim(ws, q, c, ws->bar_x + x0 + px, ws->bar_y + py);
+            q->at = at[1];
+            q->red = at[0] - at[1];
+            q->blue = at[2] - at[1];
+            q->keep = alpha * part;
             continue;
           }
           double nx = far > 1e-4 ? ox / far : (qx > qy), ny = far > 1e-4 ? oy / far : (qx <= qy);
@@ -755,15 +848,18 @@ static Lens *lens_new(WS *ws, int W, int H, double x0, double width) {
           double rim = CLAMP(1.25 - fabs(d - 0.7) / 0.8, 0, 1);
           if (rim > 0)
             rim *= pow(CLAMP(facing, 0, 1), 1.5) + 0.55 * pow(CLAMP(-facing, 0, 1), 2.5) + 0.10;
-          q->shine = CLAMP(rim * RIM, 0, 1);
-          q->keep = 1 - shade;
-          q->alpha = alpha;
+          double shine = CLAMP(rim * RIM, 0, 1);
+          light += shine * alpha * part;
           for (int c = 0; c < 3; c++) {
             double amount = 1 + (c - 1) * FRINGE;
-            q->x[c] = ws->bar_x + x0 + px - nx * bend * amount;
-            q->y[c] = ws->bar_y + py - ny * bend * amount;
+            at[c] = ray_aim(ws, q, c, ws->bar_x + x0 + px - nx * bend * amount, ws->bar_y + py - ny * bend * amount);
           }
+          q->at = at[1];
+          q->red = at[0] - at[1]; /* a few rows at most */
+          q->blue = at[2] - at[1];
+          q->keep = (1 - shade) * (1 - shine) * alpha * part;
         }
+      l->spot[i] = (Spot){light * 255 + .5f, cover * 255 + .5f};
     }
   l->first[(gsize)(to - from) * H] = n;
   return l;
@@ -773,26 +869,28 @@ static Lens *lens_new(WS *ws, int W, int H, double x0, double width) {
 static void glass_pill(WS *ws, Lens **lens, unsigned char *out, int stride, int W, int H,
                        double x0, double width) {
   Lens *l = *lens;
-  if (!l || l->x0 != x0 || l->width != width || l->H != H) {
+  if (!l || l->x0 != x0 || l->width != width || l->H != H || l->back_w != ws->back_w ||
+      l->back_h != ws->back_h) {
     lens_free(l);
     l = *lens = lens_new(ws, W, H, x0, width);
   }
+  const float *back = ws->back;
+  int below = ws->back_w * 3;
   for (int y = 0, i = 0; y < H; y++) {
     guint32 *line = (guint32 *)(out + y * stride);
     for (int x = l->from; x < l->to; x++, i++) {
-      float sum[3] = {0, 0, 0}, cover = 0;
-      for (int k = l->first[i]; k < l->first[i + 1]; k++) {
-        const Ray *q = &l->ray[k];
+      guint32 a = l->spot[i].alpha;
+      if (!a) continue;
+      float sum[3] = {0, 0, 0};
+      for (const Ray *q = l->ray + l->first[i], *end = l->ray + l->first[i + 1]; q < end; q++)
         for (int c = 0; c < 3; c++) {
-          float v = back_at(ws, q->x[c], q->y[c], c) * q->keep;
-          sum[c] += (v + (1 - v) * q->shine) * q->alpha;
+          const float *p = back + q->at + (c == 0 ? q->red : c == 2 ? q->blue : 0);
+          float fx = q->fx[c] * (1 / 256.0f), fy = q->fy[c] * (1 / 256.0f);
+          float up = p[0] + (p[3] - p[0]) * fx, down = p[below] + (p[below + 3] - p[below]) * fx;
+          sum[c] += (up + (down - up) * fy) * q->keep;
         }
-        cover += q->alpha;
-      }
-      if (cover <= 0) continue;
-      float n = AA * AA;
-      guint32 a = cover / n * 255 + .5f, red = sum[0] / n * 255 + .5f,
-              green = sum[1] / n * 255 + .5f, blue = sum[2] / n * 255 + .5f;
+      float shine = l->spot[i].shine;
+      guint32 red = sum[0] * 255 + shine, green = sum[1] * 255 + shine, blue = sum[2] * 255 + shine;
       line[x] = a << 24 | MIN(red, a) << 16 | MIN(green, a) << 8 | MIN(blue, a);
     }
   }
@@ -987,6 +1085,7 @@ static void load_done(GObject *src, GAsyncResult *res, gpointer data) {
   WS *ws = data;
   Load *l = g_task_get_task_data(G_TASK(res));
   g_clear_object(&ws->loading);
+  ws->live_on = FALSE;
   /* unreadable: keep the old one; or a swipe has changed the glass since */
   if (!ok || ws->strip_tick || ws->strip_done_us > l->began) return;
 
@@ -1109,10 +1208,100 @@ static gboolean swipe_glass(GtkWidget *w, GdkFrameClock *clock, gpointer data) {
 static void swipe_glass_start(WS *ws) {
   if (!ws->top || !ws->back || ws->strip_tick || !strip_open(ws)) return;
   grow_stop(ws);
+  ws->live_on = FALSE;
   /* strip_seq stays from last time: until wallswipe draws, the strip still
    * holds the end of the last swipe, which may not be the wallpaper any more */
   ws->strip_new_us = g_get_monotonic_time();
   ws->strip_tick = gtk_widget_add_tick_callback(ws->top, swipe_glass, ws, NULL);
+}
+
+/* ---------- live wallpapers ----------
+ * wallswipe's slide.c shares the top of every picture that a live wallpaper
+ * puts on screen and pokes our socket, so the glass moves along. When nothing
+ * moves, nothing comes in and this costs nothing. */
+
+static gboolean live_open(WS *ws) {
+  int w = ws->back_w, h = ws->back_h;
+  for (int fresh = 0; fresh < 2; fresh++) {
+    if (ws->live && ws->live->magic == STRIP_MAGIC && (int)ws->live->w == w && (int)ws->live->h >= h &&
+        LIVE_BYTES(ws->live->w, ws->live->h) <= ws->live_size)
+      return TRUE;
+    if (fresh) break;
+    /* the first time, or for another screen size: look at the file (again) */
+    if (ws->live) munmap(ws->live, ws->live_size);
+    ws->live = NULL;
+    char *path = g_build_filename(g_get_user_runtime_dir(), "wallswipe-live", NULL);
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    g_free(path);
+    struct stat st;
+    if (fd < 0) return FALSE;
+    if (!fstat(fd, &st) && st.st_size > (off_t)sizeof(Strip)) {
+      void *at = mmap(NULL, st.st_size, PROT_READ, MAP_SHARED, fd, 0);
+      if (at != MAP_FAILED) {
+        ws->live = at;
+        ws->live_size = st.st_size;
+      }
+    }
+    close(fd);
+  }
+  return FALSE;
+}
+
+/* no pictures for a while, and nothing else has changed the glass since: the
+ * live wallpaper has gone, and its still or another picture is there now */
+static gboolean live_over(gpointer data) {
+  WS *ws = data;
+  if (ws->live_on && g_get_monotonic_time() - ws->live_us < G_USEC_PER_SEC) return G_SOURCE_CONTINUE;
+  ws->live_end = 0;
+  if (ws->live_on && !ws->loading) load_start(ws, 0, 0, 0);
+  ws->live_on = FALSE;
+  return G_SOURCE_REMOVE;
+}
+
+static gboolean live_glass(gint fd, GIOCondition cond, gpointer data) {
+  WS *ws = data;
+  char c[8];
+  while (recv(fd, c, sizeof c, MSG_DONTWAIT) >= 0) {} /* only the newest picture counts */
+  /* the swipe and Super+W's circle bring their own */
+  if (!ws->top || !ws->back || ws->strip_tick || ws->grow_tick || ws->changing || !live_open(ws))
+    return G_SOURCE_CONTINUE;
+  int seq = g_atomic_int_get(&ws->live->seq);
+  const guchar *px = (const guchar *)(ws->live + 1) + (seq & 1) * (gsize)ws->live->w * ws->live->h * 4;
+  int H = gtk_widget_get_allocated_height(ws->top);
+  int pad = 2 + MAX(0, (int)(BEND * (1 + FRINGE)) - H), y0 = ws->bar_y - pad, y1 = ws->bar_y + H + pad;
+  if (ws->pill_tick) { /* they are on the move */
+    back_live(ws, px, 0, ws->back_w, y0, y1);
+  } else {
+    for (int i = 0; i < 3; i++) {
+      Pill *p = &ws->pill[i];
+      if (p->placed) back_live(ws, px, ws->bar_x + p->left - 2, ws->bar_x + p->right + 3, y0, y1);
+    }
+  }
+  glass_paint(ws);
+  ws->live_on = TRUE;
+  ws->live_us = g_get_monotonic_time();
+  if (!ws->live_end) ws->live_end = g_timeout_add_seconds(1, live_over, ws);
+  return G_SOURCE_CONTINUE;
+}
+
+static void live_start(WS *ws) {
+  struct sockaddr_un at = {.sun_family = AF_UNIX};
+  char *path = g_build_filename(g_get_user_runtime_dir(), "wallswipe-bar", NULL);
+  gboolean fits = g_strlcpy(at.sun_path, path, sizeof at.sun_path) < sizeof at.sun_path;
+  ws->live_fd = fits ? socket(AF_UNIX, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0) : -1;
+  if (ws->live_fd >= 0) {
+    g_unlink(path); /* from the last bar; ours stays behind too, a newer bar may have replaced it */
+    if (!bind(ws->live_fd, (struct sockaddr *)&at, sizeof at))
+      ws->live_id = g_unix_fd_add(ws->live_fd, G_IO_IN, live_glass, ws);
+  }
+  g_free(path);
+}
+
+static void live_stop(WS *ws) {
+  if (ws->live_id) g_source_remove(ws->live_id);
+  if (ws->live_end) g_source_remove(ws->live_end);
+  if (ws->live_fd >= 0) close(ws->live_fd);
+  if (ws->live) munmap(ws->live, ws->live_size);
 }
 
 static void on_glass_file(GFileMonitor *m, GFile *f, GFile *other, GFileMonitorEvent ev, gpointer data) {
@@ -1189,11 +1378,13 @@ static void glass_start(WS *ws) {
     g_signal_connect(ws->watch, "changed", G_CALLBACK(on_glass_file), ws);
   }
   g_signal_connect(ws->area, "realize", G_CALLBACK(on_realize), ws);
+  live_start(ws);
 }
 
 static void glass_stop(WS *ws) {
   if (ws->loading) g_cancellable_cancel(ws->loading);
   g_clear_object(&ws->loading);
+  live_stop(ws);
   grow_stop(ws);
   strip_close(ws);
   if (ws->watch) {
