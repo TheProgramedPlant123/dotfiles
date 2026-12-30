@@ -54,6 +54,7 @@
     "bluetooth": {
         "format": " 󰂯 ",
         "format-disabled": " 󰂲 ",
+        "format-off": " 󰂲 ",  // switched off in the Bluetooth window
         "format-connected": " 󰂱 ",
         "on-click": "blueman-manager",
     },
@@ -63,6 +64,7 @@
         "format-ethernet": "  Ethernet",
         "format-linked": "  Linked (No IP)",
         "format-disconnected": "  Disconnected",
+        "format-disabled": "  Disconnected",  // Wi-Fi switched off
         "tooltip": false,
     },
 

@@ -23,6 +23,11 @@
 
 #include <gio/gio.h>
 #include <gio/gunixsocketaddress.h>
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include "../../hypr/wallswipe/strip.h"
 #include <glib/gstdio.h>
 #include <math.h>
 #include <stdio.h>
@@ -51,11 +56,14 @@ const size_t wbcffi_version = 2;
 #define K_SIZE  480.0   /* higher = quicker pop */
 #define Z_SIZE  0.36    /* lower = more wobble */
 
+typedef struct Lens Lens;
+
 /* one glass pill: its edges (px in the bar) and their speeds */
 typedef struct {
   GtkWidget *box;
   double left, right, vleft, vright;
   gboolean placed;
+  Lens *lens;
 } Pill;
 
 typedef struct {
@@ -97,6 +105,14 @@ typedef struct {
   guint grow_tick;
   gint64 grow_us;
   double grow_x, grow_y, grow_end, grow_secs;
+  GCancellable *loading;     /* a wallpaper is being read in the background */
+  gboolean grown;            /* the circle for this change already ran */
+  /* only while wallswipe's ASCII band is on screen (see swipe_glass) */
+  Strip *strip;
+  gsize strip_size;
+  guint strip_tick;
+  int strip_seq;
+  gint64 strip_new_us, strip_done_us;
   GtkWidget *top;
   gulong top_draw;
 } WS;
@@ -560,13 +576,33 @@ static void blur_line(float *v, int n, int stride, int r, float *tmp) {
   }
 }
 
-static void blur(float *v, int w, int h, int channels, int r, int passes) {
-  float *tmp = g_new(float, MAX(w, h));
-  for (int p = 0; p < passes; p++)
-    for (int c = 0; c < channels; c++) {
-      for (int y = 0; y < h; y++) blur_line(v + (y * w) * channels + c, w, channels, r, tmp);
-      for (int x = 0; x < w; x++) blur_line(v + x * channels + c, h, w * channels, r, tmp);
+/* the same downwards, for all columns at once (much faster than one by one) */
+static void blur_down(float *v, int n, int h, int r, float *tmp, float *sum) {
+  memcpy(tmp, v, sizeof(float) * n * h);
+  memset(sum, 0, sizeof(float) * n);
+  for (int k = -r; k <= r; k++) {
+    const float *row = tmp + (gsize)CLAMP(k, 0, h - 1) * n;
+    for (int i = 0; i < n; i++) sum[i] += row[i];
+  }
+  float part = 1.0f / (2 * r + 1);
+  for (int y = 0; y < h; y++) {
+    const float *in = tmp + (gsize)MIN(y + r + 1, h - 1) * n, *out = tmp + (gsize)MAX(y - r, 0) * n;
+    float *to = v + (gsize)y * n;
+    for (int i = 0; i < n; i++) {
+      to[i] = sum[i] * part;
+      sum[i] += in[i] - out[i];
     }
+  }
+}
+
+static void blur(float *v, int w, int h, int channels, int r, int passes) {
+  float *tmp = g_new(float, (gsize)w * h * channels), *sum = g_new(float, w * channels);
+  for (int p = 0; p < passes; p++) {
+    for (int c = 0; c < channels; c++)
+      for (int y = 0; y < h; y++) blur_line(v + (y * w) * channels + c, w, channels, r, tmp);
+    blur_down(v, w * channels, h, r, tmp, sum);
+  }
+  g_free(sum);
   g_free(tmp);
 }
 
@@ -577,38 +613,9 @@ static void grow_stop(WS *ws) {
   g_clear_pointer(&ws->new_back, g_free);
 }
 
-/* cut out the strip of wallpaper behind the bar and tone it for glass */
-static void back_load(WS *ws) {
-  GdkDisplay *d = gdk_display_get_default();
-  GdkMonitor *mon = gdk_display_get_monitor(d, 0);
-  if (ws->top && gtk_widget_get_window(ws->top))
-    mon = gdk_display_get_monitor_at_window(d, gtk_widget_get_window(ws->top));
-  if (!mon) return;
-  GdkRectangle scr;
-  gdk_monitor_get_geometry(mon, &scr);
-
-  char *path = wall_path();
-  GdkPixbuf *img = gdk_pixbuf_new_from_file(path, NULL);
-  g_free(path);
-  if (!img) return; /* keep the old one */
-
-  /* fill the screen the way the wallpaper program does: cover, centred */
-  double iw = gdk_pixbuf_get_width(img), ih = gdk_pixbuf_get_height(img);
-  double k = MAX(scr.width / iw, scr.height / ih);
-  int w = scr.width, h = MIN(scr.height, ws->bar_y + 100);
-  GdkPixbuf *strip = gdk_pixbuf_new(GDK_COLORSPACE_RGB, gdk_pixbuf_get_has_alpha(img), 8, w, h);
-  gdk_pixbuf_scale(img, strip, 0, 0, w, h, (scr.width - iw * k) / 2,
-                   (scr.height - ih * k) / 2, k, k, GDK_INTERP_BILINEAR);
-  g_object_unref(img);
-
-  float *back = g_new(float, w * h * 3), *light = g_new(float, w * h);
-  const guchar *px = gdk_pixbuf_get_pixels(strip);
-  int row = gdk_pixbuf_get_rowstride(strip), n = gdk_pixbuf_get_n_channels(strip);
-  for (int y = 0; y < h; y++)
-    for (int x = 0; x < w; x++)
-      for (int c = 0; c < 3; c++) back[(y * w + x) * 3 + c] = px[y * row + x * n + c] / 255.0f;
-  g_object_unref(strip);
-
+/* tone a strip of wallpaper for glass; it becomes the picture behind the bar */
+static void back_set(WS *ws, float *back, int w, int h) {
+  float *light = g_new(float, w * h);
   blur(back, w, h, 3, 1, 1);
   for (int i = 0; i < w * h; i++)
     light[i] = .2126f * back[i * 3] + .7152f * back[i * 3 + 1] + .0722f * back[i * 3 + 2];
@@ -621,16 +628,62 @@ static void back_load(WS *ws) {
   }
   g_free(gray);
   g_free(light);
-  grow_stop(ws);
   g_free(ws->back);
   ws->back = back;
   ws->back_w = w;
   ws->back_h = h;
 }
 
-static float back_at(WS *ws, double x, double y, int c) {
-  x = CLAMP(x - 0.5, 0, ws->back_w - 1.001);
-  y = CLAMP(y - 0.5, 0, ws->back_h - 1.001);
+static gboolean back_screen(WS *ws, GdkRectangle *scr) {
+  GdkDisplay *d = gdk_display_get_default();
+  GdkMonitor *mon = gdk_display_get_monitor(d, 0);
+  if (ws->top && gtk_widget_get_window(ws->top))
+    mon = gdk_display_get_monitor_at_window(d, gtk_widget_get_window(ws->top));
+  if (!mon) return FALSE;
+  gdk_monitor_get_geometry(mon, scr);
+  return scr->width > 0 && scr->height > 0;
+}
+
+/* cut out the strip of wallpaper behind the bar (w x h); NULL = can't read it */
+static float *back_read(GdkRectangle scr, int w, int h) {
+  char *path = wall_path();
+  GdkPixbuf *img = gdk_pixbuf_new_from_file(path, NULL);
+  g_free(path);
+  if (!img) return NULL;
+
+  /* fill the screen the way the wallpaper program does: cover, centred */
+  double iw = gdk_pixbuf_get_width(img), ih = gdk_pixbuf_get_height(img);
+  double k = MAX(scr.width / iw, scr.height / ih);
+  GdkPixbuf *strip = gdk_pixbuf_new(GDK_COLORSPACE_RGB, gdk_pixbuf_get_has_alpha(img), 8, w, h);
+  gdk_pixbuf_scale(img, strip, 0, 0, w, h, (scr.width - iw * k) / 2,
+                   (scr.height - ih * k) / 2, k, k, GDK_INTERP_BILINEAR);
+  g_object_unref(img);
+
+  float *back = g_new(float, w * h * 3);
+  const guchar *px = gdk_pixbuf_get_pixels(strip);
+  int row = gdk_pixbuf_get_rowstride(strip), n = gdk_pixbuf_get_n_channels(strip);
+  for (int y = 0; y < h; y++)
+    for (int x = 0; x < w; x++)
+      for (int c = 0; c < 3; c++) back[(y * w + x) * 3 + c] = px[y * row + x * n + c] / 255.0f;
+  g_object_unref(strip);
+  return back;
+}
+
+#define BACK_H(ws, scr) MIN((scr).height, (ws)->bar_y + 100)
+
+/* read it now (the bar waits) */
+static void back_load(WS *ws) {
+  GdkRectangle scr;
+  if (!back_screen(ws, &scr)) return;
+  float *back = back_read(scr, scr.width, BACK_H(ws, scr));
+  if (!back) return; /* keep the old one */
+  grow_stop(ws);
+  back_set(ws, back, scr.width, BACK_H(ws, scr));
+}
+
+static inline float back_at(WS *ws, float x, float y, int c) {
+  x = CLAMP(x - 0.5f, 0, ws->back_w - 1.001f);
+  y = CLAMP(y - 0.5f, 0, ws->back_h - 1.001f);
   int ix = x, iy = y;
   float fx = x - ix, fy = y - iy;
   const float *p = ws->back + (iy * ws->back_w + ix) * 3 + c;
@@ -638,15 +691,42 @@ static float back_at(WS *ws, double x, double y, int c) {
   return (p[0] * (1 - fx) + p[3] * fx) * (1 - fy) + (q[0] * (1 - fx) + q[3] * fx) * fy;
 }
 
-/* one pill of glass into the bar-sized picture */
-static void glass_pill(WS *ws, unsigned char *out, int stride, int W, int H,
-                       double x0, double width) {
+/* How light goes through one spot of a pill: where each colour comes from in
+ * the wallpaper, and the light on the rim. It only depends on the pill's shape,
+ * so it is worked out once and kept until the pill changes its width. */
+typedef struct {
+  float x[3], y[3];
+  float keep, shine, alpha;
+} Ray;
+
+struct Lens {
+  double x0, width;
+  int H, from, to;
+  int *first;  /* per pixel: its first ray (one extra at the end) */
+  Ray *ray;
+};
+
+static void lens_free(Lens *l) {
+  if (!l) return;
+  g_free(l->first);
+  g_free(l->ray);
+  g_free(l);
+}
+
+static Lens *lens_new(WS *ws, int W, int H, double x0, double width) {
+  Lens *l = g_new0(Lens, 1);
   double r = MIN(H, width) / 2;
-  int from = MAX(0, (int)floor(x0)), to = MIN(W, (int)ceil(x0 + width));
-  for (int y = 0; y < H; y++) {
-    guint32 *line = (guint32 *)(out + y * stride);
-    for (int x = from; x < to; x++) {
-      double sum[3] = {0, 0, 0}, cover = 0;
+  int from = MAX(0, (int)floor(x0)), to = MAX(from, MIN(W, (int)ceil(x0 + width))), n = 0;
+  l->x0 = x0;
+  l->width = width;
+  l->H = H;
+  l->from = from;
+  l->to = to;
+  l->first = g_new(int, (gsize)(to - from) * H + 1);
+  l->ray = g_new(Ray, (gsize)(to - from) * H * AA * AA + 1);
+  for (int y = 0, i = 0; y < H; y++)
+    for (int x = from; x < to; x++, i++) {
+      l->first[i] = n;
       for (int sy = 0; sy < AA; sy++)
         for (int sx = 0; sx < AA; sx++) {
           double px = x + (sx + .5) / AA - x0, py = y + (sy + .5) / AA;
@@ -656,6 +736,15 @@ static void glass_pill(WS *ws, unsigned char *out, int stride, int W, int H,
           double d = r - far - MIN(MAX(qx, qy), 0);
           double alpha = CLAMP(d * AA + .5, 0, 1);
           if (alpha <= 0) continue;
+          Ray *q = &l->ray[n++];
+          if (d >= EDGE) { /* flat glass: straight through, no light on it */
+            *q = (Ray){.keep = 1, .alpha = alpha};
+            for (int c = 0; c < 3; c++) {
+              q->x[c] = ws->bar_x + x0 + px;
+              q->y[c] = ws->bar_y + py;
+            }
+            continue;
+          }
           double nx = far > 1e-4 ? ox / far : (qx > qy), ny = far > 1e-4 ? oy / far : (qx <= qy);
           nx *= px < width / 2 ? -1 : 1;
           ny *= py < H / 2.0 ? -1 : 1;
@@ -663,20 +752,47 @@ static void glass_pill(WS *ws, unsigned char *out, int stride, int W, int H,
           double bend = BEND * (1 - sqrt(CLAMP(1 - t * t, 0, 1)));
           double shade = exp(-pow((d - 3.5) / 2.5, 2)) * (0.06 + 0.08 * CLAMP(ny, 0, 1));
           double facing = nx * -0.45 + ny * -0.89;
-          double glint = pow(CLAMP(facing, 0, 1), 1.5) + 0.55 * pow(CLAMP(-facing, 0, 1), 2.5) + 0.10;
-          double shine = CLAMP(CLAMP(1.25 - fabs(d - 0.7) / 0.8, 0, 1) * glint * RIM, 0, 1);
+          double rim = CLAMP(1.25 - fabs(d - 0.7) / 0.8, 0, 1);
+          if (rim > 0)
+            rim *= pow(CLAMP(facing, 0, 1), 1.5) + 0.55 * pow(CLAMP(-facing, 0, 1), 2.5) + 0.10;
+          q->shine = CLAMP(rim * RIM, 0, 1);
+          q->keep = 1 - shade;
+          q->alpha = alpha;
           for (int c = 0; c < 3; c++) {
             double amount = 1 + (c - 1) * FRINGE;
-            double v = back_at(ws, ws->bar_x + x0 + px - nx * bend * amount,
-                               ws->bar_y + py - ny * bend * amount, c) * (1 - shade);
-            sum[c] += (v + (1 - v) * shine) * alpha;
+            q->x[c] = ws->bar_x + x0 + px - nx * bend * amount;
+            q->y[c] = ws->bar_y + py - ny * bend * amount;
           }
-          cover += alpha;
         }
+    }
+  l->first[(gsize)(to - from) * H] = n;
+  return l;
+}
+
+/* one pill of glass into the bar-sized picture */
+static void glass_pill(WS *ws, Lens **lens, unsigned char *out, int stride, int W, int H,
+                       double x0, double width) {
+  Lens *l = *lens;
+  if (!l || l->x0 != x0 || l->width != width || l->H != H) {
+    lens_free(l);
+    l = *lens = lens_new(ws, W, H, x0, width);
+  }
+  for (int y = 0, i = 0; y < H; y++) {
+    guint32 *line = (guint32 *)(out + y * stride);
+    for (int x = l->from; x < l->to; x++, i++) {
+      float sum[3] = {0, 0, 0}, cover = 0;
+      for (int k = l->first[i]; k < l->first[i + 1]; k++) {
+        const Ray *q = &l->ray[k];
+        for (int c = 0; c < 3; c++) {
+          float v = back_at(ws, q->x[c], q->y[c], c) * q->keep;
+          sum[c] += (v + (1 - v) * q->shine) * q->alpha;
+        }
+        cover += q->alpha;
+      }
       if (cover <= 0) continue;
-      double n = AA * AA;
-      guint32 a = cover / n * 255 + .5, red = sum[0] / n * 255 + .5,
-              green = sum[1] / n * 255 + .5, blue = sum[2] / n * 255 + .5;
+      float n = AA * AA;
+      guint32 a = cover / n * 255 + .5f, red = sum[0] / n * 255 + .5f,
+              green = sum[1] / n * 255 + .5f, blue = sum[2] / n * 255 + .5f;
       line[x] = a << 24 | MIN(red, a) << 16 | MIN(green, a) << 8 | MIN(blue, a);
     }
   }
@@ -699,7 +815,7 @@ static void glass_paint(WS *ws) {
   for (int i = 0; i < 3; i++) {
     Pill *p = &ws->pill[i];
     if (p->placed && p->right - p->left >= 8)
-      glass_pill(ws, out, stride, W, H, p->left, p->right - p->left);
+      glass_pill(ws, &p->lens, out, stride, W, H, p->left, p->right - p->left);
   }
   cairo_surface_mark_dirty(ws->glass);
   gtk_widget_queue_draw(ws->top);
@@ -820,6 +936,10 @@ static gboolean grow_step(GtkWidget *w, GdkFrameClock *clock, gpointer data) {
   WS *ws = data;
   double t = CLAMP((g_get_monotonic_time() - ws->grow_us) / 1e6 / ws->grow_secs, 0, 1);
   double r = ws->grow_end * ease(t);
+  /* only the frames in which the circle's edge is behind the bar change it */
+  double in_x = MAX(0, MAX(-ws->grow_x, ws->grow_x - ws->back_w)), in_y = MAX(0, ws->grow_y - ws->back_h);
+  if (t < 1 && r + 1 < hypot(in_x, in_y)) return G_SOURCE_CONTINUE;
+  if (r > hypot(MAX(ws->grow_x, ws->back_w - ws->grow_x), MAX(ws->grow_y, ws->back_h - ws->grow_y)) + 1) t = 1;
   for (int y = 0; y < ws->back_h; y++)
     for (int x = 0; x < ws->back_w; x++) {
       double in = t >= 1 ? 1 : CLAMP(r - hypot(x + .5 - ws->grow_x, y + .5 - ws->grow_y) + .5, 0, 1);
@@ -835,38 +955,164 @@ static gboolean grow_step(GtkWidget *w, GdkFrameClock *clock, gpointer data) {
   return G_SOURCE_REMOVE;
 }
 
-/* the wallpaper's circle has just started: x, y as given to awww
- * (pixels from the left and from the BOTTOM of the screen) */
-static void grow_start(WS *ws, double x, double y, double secs) {
-  if (!ws->top || !ws->back || secs <= 0) return;
-  gint64 began = g_get_monotonic_time(); /* before the picture loads */
-  GdkDisplay *d = gdk_display_get_default();
-  GdkMonitor *mon = gdk_display_get_monitor_at_window(d, gtk_widget_get_window(ws->top));
+/* Reading a big wallpaper takes a second or more, so a thread does it and the
+ * bar carries on. The newest request wins; the thread never touches WS. */
+typedef struct {
   GdkRectangle scr;
-  gdk_monitor_get_geometry(mon, &scr);
+  int w, h;
+  float *back;
+  gint64 began;
+  double x, y, secs; /* the growing circle; secs 0 = just switch */
+} Load;
 
-  int w = ws->back_w, h = ws->back_h;
-  gsize size = sizeof(float) * w * h * 3;
-  float *old = g_memdup2(ws->back, size);
-  back_load(ws); /* the new wallpaper */
-  if (ws->back_w != w || ws->back_h != h) { /* screen changed: just switch */
+static void load_free(gpointer data) {
+  Load *l = data;
+  g_free(l->back);
+  g_free(l);
+}
+
+static void load_thread(GTask *task, gpointer src, gpointer data, GCancellable *cancel) {
+  Load *l = data;
+  l->back = back_read(l->scr, l->w, l->h);
+  g_task_return_boolean(task, l->back != NULL);
+}
+
+static void load_done(GObject *src, GAsyncResult *res, gpointer data) {
+  GError *err = NULL;
+  gboolean ok = g_task_propagate_boolean(G_TASK(res), &err);
+  if (err) { /* a newer one is on its way, or the module is gone: don't touch it */
+    g_error_free(err);
+    return;
+  }
+  WS *ws = data;
+  Load *l = g_task_get_task_data(G_TASK(res));
+  g_clear_object(&ws->loading);
+  /* unreadable: keep the old one; or a swipe has changed the glass since */
+  if (!ok || ws->strip_tick || ws->strip_done_us > l->began) return;
+
+  float *old = ws->back && l->secs > 0 && ws->back_w == l->w && ws->back_h == l->h
+                   ? g_memdup2(ws->back, sizeof(float) * l->w * l->h * 3) : NULL;
+  grow_stop(ws);
+  back_set(ws, g_steal_pointer(&l->back), l->w, l->h); /* the new wallpaper */
+  if (!old || !ws->top) { /* no circle, or the screen changed: just switch */
     g_free(old);
     glass_paint(ws);
+    gtk_widget_queue_draw(ws->area);
     return;
   }
   ws->new_back = ws->back;
   ws->old_back = old;
-  ws->back = g_memdup2(old, size);
+  ws->back = g_memdup2(old, sizeof(float) * l->w * l->h * 3);
 
   /* the same centre and final size as awww's "grow" */
-  ws->grow_x = x;
-  ws->grow_y = scr.height - y;
-  double far_x = ws->grow_x < scr.width / 2.0 ? scr.width - 1 - ws->grow_x : ws->grow_x;
-  double far_y = ws->grow_y < scr.height / 2.0 ? scr.height - 1 - ws->grow_y : ws->grow_y;
+  ws->grow_x = l->x;
+  ws->grow_y = l->scr.height - l->y;
+  double far_x = ws->grow_x < l->scr.width / 2.0 ? l->scr.width - 1 - ws->grow_x : ws->grow_x;
+  double far_y = ws->grow_y < l->scr.height / 2.0 ? l->scr.height - 1 - ws->grow_y : ws->grow_y;
   ws->grow_end = hypot(far_x, far_y);
-  ws->grow_secs = secs;
-  ws->grow_us = began;
+  ws->grow_secs = l->secs;
+  ws->grow_us = l->began;
+  ws->grown = TRUE;
   ws->grow_tick = gtk_widget_add_tick_callback(ws->top, grow_step, ws, NULL);
+}
+
+static void load_start(WS *ws, double x, double y, double secs) {
+  Load *l = g_new0(Load, 1);
+  l->began = g_get_monotonic_time();
+  if (!back_screen(ws, &l->scr)) {
+    g_free(l);
+    return;
+  }
+  l->w = l->scr.width;
+  l->h = BACK_H(ws, l->scr);
+  l->x = x;
+  l->y = y;
+  l->secs = secs;
+  if (ws->loading) g_cancellable_cancel(ws->loading);
+  g_clear_object(&ws->loading);
+  ws->loading = g_cancellable_new();
+  GTask *task = g_task_new(NULL, ws->loading, load_done, ws);
+  g_task_set_task_data(task, l, load_free);
+  g_task_run_in_thread(task, load_thread);
+  g_object_unref(task);
+}
+
+/* the wallpaper's circle has just started: x, y as given to awww
+ * (pixels from the left and from the BOTTOM of the screen) */
+static void grow_start(WS *ws, double x, double y, double secs) {
+  if (!ws->top || !ws->back || secs <= 0) return;
+  ws->grown = FALSE;
+  load_start(ws, x, y, secs);
+}
+
+/* ---------- the ASCII wallpaper swipe ----------
+ * ~/.config/hypr/wallswipe draws a band of ASCII over the wallpaper and shares
+ * the top of the picture, so the glass shows the same band. */
+
+static void strip_close(WS *ws) {
+  if (ws->strip_tick && ws->top) gtk_widget_remove_tick_callback(ws->top, ws->strip_tick);
+  ws->strip_tick = 0;
+  if (ws->strip) munmap(ws->strip, ws->strip_size);
+  ws->strip = NULL;
+}
+
+static gboolean strip_open(WS *ws) {
+  strip_close(ws);
+  char *path = g_build_filename(g_get_user_runtime_dir(), "wallswipe-strip", NULL);
+  int fd = open(path, O_RDONLY | O_CLOEXEC);
+  g_free(path);
+  struct stat st;
+  if (fd < 0) return FALSE;
+  if (!fstat(fd, &st) && st.st_size > (off_t)sizeof(Strip)) {
+    void *at = mmap(NULL, st.st_size, PROT_READ, MAP_SHARED, fd, 0);
+    if (at != MAP_FAILED) {
+      ws->strip = at;
+      ws->strip_size = st.st_size;
+    }
+  }
+  close(fd);
+  if (ws->strip && (ws->strip->magic != STRIP_MAGIC || (int)ws->strip->w != ws->back_w ||
+                    (int)ws->strip->h < ws->back_h ||
+                    STRIP_BYTES(ws->strip->w, ws->strip->h) > ws->strip_size))
+    strip_close(ws); /* another screen */
+  return ws->strip != NULL;
+}
+
+static gboolean swipe_glass(GtkWidget *w, GdkFrameClock *clock, gpointer data) {
+  WS *ws = data;
+  gboolean active = g_atomic_int_get(&ws->strip->active); /* before seq: nothing is missed */
+  int seq = g_atomic_int_get(&ws->strip->seq);
+  if (seq != ws->strip_seq && seq) {
+    ws->strip_seq = seq;
+    ws->strip_new_us = g_get_monotonic_time();
+    int n = ws->back_w * ws->back_h;
+    const guchar *px = (const guchar *)(ws->strip + 1);
+    float *back = g_new(float, n * 3);
+    for (int i = 0; i < n; i++)
+      for (int c = 0; c < 3; c++) back[i * 3 + c] = px[i * 4 + c] / 255.0f;
+    back_set(ws, back, ws->back_w, ws->back_h);
+    glass_paint(ws);
+    gtk_widget_queue_draw(ws->area);
+  }
+  gboolean stuck = active && g_get_monotonic_time() - ws->strip_new_us > 10 * G_USEC_PER_SEC;
+  if (active && !stuck) return G_SOURCE_CONTINUE;
+  if (stuck || !seq) { /* wallswipe stopped halfway: show the real wallpaper */
+    back_load(ws);
+    glass_paint(ws);
+  }
+  ws->strip_tick = 0;
+  ws->strip_done_us = g_get_monotonic_time();
+  strip_close(ws);
+  return G_SOURCE_REMOVE;
+}
+
+static void swipe_glass_start(WS *ws) {
+  if (!ws->top || !ws->back || ws->strip_tick || !strip_open(ws)) return;
+  grow_stop(ws);
+  /* strip_seq stays from last time: until wallswipe draws, the strip still
+   * holds the end of the last swipe, which may not be the wallpaper any more */
+  ws->strip_new_us = g_get_monotonic_time();
+  ws->strip_tick = gtk_widget_add_tick_callback(ws->top, swipe_glass, ws, NULL);
 }
 
 static void on_glass_file(GFileMonitor *m, GFile *f, GFile *other, GFileMonitorEvent ev, gpointer data) {
@@ -874,8 +1120,12 @@ static void on_glass_file(GFileMonitor *m, GFile *f, GFile *other, GFileMonitorE
 
   /* wallpaper-picker.sh writes "x y seconds" here as the circle starts */
   char *name = g_file_get_basename(f);
-  gboolean is_grow = g_str_equal(name, "grow");
+  gboolean is_grow = g_str_equal(name, "grow"), is_swipe = g_str_equal(name, "swipe");
   g_free(name);
+  if (is_swipe) {
+    if (ev != G_FILE_MONITOR_EVENT_DELETED) swipe_glass_start(ws);
+    return;
+  }
   if (is_grow) {
     char *path = glass_path("grow"), *text = NULL;
     double x, y, secs;
@@ -892,16 +1142,18 @@ static void on_glass_file(GFileMonitor *m, GFile *f, GFile *other, GFileMonitorE
   g_free(path);
   if (changing == ws->changing) return;
   ws->changing = changing;
-  if (changing || ws->grow_tick) return; /* keep the old glass / still growing */
-  back_load(ws);
-  glass_paint(ws);
+  if (changing) ws->grown = FALSE;
+  /* keep the old glass / the circle brings the new one / it is being read */
+  if (changing || ws->grown || ws->loading) return;
+  load_start(ws, 0, 0, 0);
 }
 
 static void on_wall_file(GFileMonitor *m, GFile *f, GFile *other, GFileMonitorEvent ev, gpointer data) {
   WS *ws = data;
   if (ws->changing || ev != G_FILE_MONITOR_EVENT_CHANGES_DONE_HINT) return;
-  back_load(ws);
-  glass_paint(ws);
+  /* a swipe saved this one; the glass has it already */
+  if (ws->strip_tick || g_get_monotonic_time() - ws->strip_done_us < G_USEC_PER_SEC) return;
+  load_start(ws, 0, 0, 0);
 }
 
 static void on_realize(GtkWidget *w, gpointer data) {
@@ -911,6 +1163,8 @@ static void on_realize(GtkWidget *w, gpointer data) {
   g_object_add_weak_pointer(G_OBJECT(ws->top), (gpointer *)&ws->top);
   ws->top_draw = g_signal_connect(ws->top, "draw", G_CALLBACK(on_top_draw), ws);
   back_load(ws);
+  if (strip_open(ws)) ws->strip_seq = g_atomic_int_get(&ws->strip->seq); /* an old picture */
+  strip_close(ws);
   gtk_widget_queue_draw(ws->top);
 }
 
@@ -938,7 +1192,10 @@ static void glass_start(WS *ws) {
 }
 
 static void glass_stop(WS *ws) {
+  if (ws->loading) g_cancellable_cancel(ws->loading);
+  g_clear_object(&ws->loading);
   grow_stop(ws);
+  strip_close(ws);
   if (ws->watch) {
     g_signal_handlers_disconnect_by_data(ws->watch, ws);
     g_object_unref(ws->watch);
@@ -955,6 +1212,7 @@ static void glass_stop(WS *ws) {
     g_object_remove_weak_pointer(G_OBJECT(ws->top), (gpointer *)&ws->top);
   }
   if (ws->glass) cairo_surface_destroy(ws->glass);
+  for (int i = 0; i < 3; i++) lens_free(ws->pill[i].lens);
   g_free(ws->back);
 }
 

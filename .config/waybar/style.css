@@ -119,7 +119,9 @@ window#waybar {
     color: #ff453a;
 }
 #pulseaudio.muted,
+#bluetooth.off,
 #bluetooth.disabled,
+#network.disabled,
 #network.disconnected {
     color: rgba(255, 255, 255, 0.40);
 }
