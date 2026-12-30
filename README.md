@@ -22,6 +22,7 @@ Big thanks to them for the starting point. See [Credits](#credits) below.
 | Terminal | ghostty | `.config/ghostty/` |
 | Audio visualizer | cava | `.config/cava/` |
 | Launcher | rofi | `.config/rofi/` |
+| File manager look | Dolphin + Kvantum | `.config/Kvantum/` |
 | Shell / prompt | zsh + oh-my-posh | `.zshrc`, `.config/ohmyposh/` |
 | Editor | neovim | `.config/nvim/` |
 
@@ -115,6 +116,10 @@ Big thanks to them for the starting point. See [Credits](#credits) below.
 - **[Waybar](https://github.com/Alexays/Waybar)**: `waybar_cffi_module.h` in
   `.config/waybar/wsbubble/` is Waybar's plug-in header. License:
   [`.config/waybar/wsbubble/LICENSE-waybar`](.config/waybar/wsbubble/LICENSE-waybar).
+- **[Kvantum](https://github.com/tsujan/Kvantum)** by Tsu Jan (Pedram
+  Pourang): the Dolphin theme in `.config/Kvantum/ClearGlass/` is a modified
+  version of its KvFlat theme. License: GPL-3.0-or-later, in
+  [`.config/Kvantum/ClearGlass/LICENSE-kvantum`](.config/Kvantum/ClearGlass/LICENSE-kvantum).
 
 ## License
 

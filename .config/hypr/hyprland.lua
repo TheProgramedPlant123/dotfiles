@@ -298,6 +298,9 @@ hl.window_rule({
 -- Ghostty already draws its own rim, so don't give it a second one
 hl.window_rule({ name = "ghostty-own-rim", match = { class = "com.mitchellh.ghostty" }, border_size = 0 })
 
+-- Dolphin has its own glass theme; don't fade the whole window, pictures included
+hl.window_rule({ name = "dolphin-solid-pictures", match = { class = "org.kde.dolphin" }, opacity = "1.0 override 1.0 override" })
+
 hl.window_rule({
     name    = "dashboard",
     match   = { class = "dev.cristian.dashboard" },
