@@ -248,7 +248,10 @@ class Reorder(Gtk.Window):
         running = subprocess.run(["pgrep", "-x", "nwg-dock-hyprla"], capture_output=True).returncode == 0
         if running:
             subprocess.run(["pkill", "-x", "nwg-dock-hyprla"])
-            GLib.timeout_add(300, lambda: subprocess.Popen([str(DOCK), "start"]) and False)
+            # Wait for the old dock to go (2 s at most), then start the new one. A separate
+            # process does this, so the dock comes back even if this popup closes right now.
+            wait = 'for i in $(seq 40); do pgrep -x nwg-dock-hyprla >/dev/null || break; sleep 0.05; done; "$0" start'
+            subprocess.Popen(["sh", "-c", wait, str(DOCK)], start_new_session=True)
         return False
 
     # ---- closing ----
@@ -286,7 +289,7 @@ def main():
         PIDFILE.unlink(missing_ok=True)
         return
     PIDFILE.write_text(str(os.getpid()))
-    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: Gtk.main_quit() or False)
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: window.close_popup() or False)
     window = Reorder()
     window.show_all()
     try:

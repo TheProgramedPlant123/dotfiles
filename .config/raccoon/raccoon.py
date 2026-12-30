@@ -92,6 +92,7 @@ class Pet(Gtk.Window):
         super().__init__()
         self.raccoon = brain.Raccoon()
         self.spot = None
+        self.drawing = None
 
         GtkLayerShell.init_for_window(self)
         GtkLayerShell.set_namespace(self, "raccoon")
@@ -133,7 +134,9 @@ class Pet(Gtk.Window):
         if self.raccoon.showing(now):
             # ligatures off, or the font melts "=.=" into one odd symbol
             drawing = GLib.markup_escape_text("\n".join(self.raccoon.frame(now)))
-            self.art.set_markup(f'<span font_features="calt=0,liga=0">{drawing}</span>')
+            if drawing != self.drawing:  # it sits still most of the time
+                self.drawing = drawing
+                self.art.set_markup(f'<span font_features="calt=0,liga=0">{drawing}</span>')
             self.can.show()
         elif self.can.get_visible():
             self.can.hide()
@@ -177,7 +180,8 @@ class Keeper:
         self.events.connect(hyprland_socket(".socket2.sock"))
         GLib.io_add_watch(self.events.fileno(), GLib.IO_IN, self.hear)
         GLib.timeout_add(100, self.animate)
-        GLib.timeout_add(150, self.follow)  # catches resizing, which sends no news
+        self.ticks = 0
+        GLib.timeout_add(150, self.check)  # catches resizing, which sends no news
         self.follow()
 
     def hear(self, *_):
@@ -195,6 +199,13 @@ class Keeper:
             elif name.startswith(NEWS):
                 changed = True
         if changed:
+            self.follow()
+        return True
+
+    def check(self):
+        """Keep up closely with a raccoon that's out. A lone arrow can't be seen, so it can lag."""
+        self.ticks += 1
+        if self.ticks % 4 == 0 or any(pet.raccoon.out for pet in self.pets.values()):
             self.follow()
         return True
 

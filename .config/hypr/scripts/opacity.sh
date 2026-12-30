@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Usage: opacity.sh [inactive] up|down|apply
-#   opacity.sh up            focused window more solid (and notifications with it)
+#   opacity.sh up            focused window more solid
 #   opacity.sh inactive down unfocused windows more see-through
 # "apply" re-applies the saved value without changing it.
 
@@ -33,22 +33,3 @@ fi
 
 echo "$new" > "$STATE_FILE"
 hyprctl eval "hl.config({ decoration = { ${TARGET}_opacity = $new } })"
-
-# Only the focused window's opacity is shared with swaync below.
-[ "$TARGET" = "active" ] || exit 0
-
-# Background matches a ghostty window at this opacity.
-ghostty=$(awk -F= '/^background-opacity/ { gsub(/ /, "", $2); print $2; exit }' \
-    "$HOME/.config/ghostty/config" 2>/dev/null)
-alpha=$(awk -v w="$new" -v g="${ghostty:-1}" 'BEGIN { printf "%.2f", w * g }')
-
-# swaync (notification popups and the notification center) gets the same background.
-cat > "$HOME/.config/swaync/opacity.css" <<CSS
-/* Written by ~/.config/hypr/scripts/opacity.sh — changes with your opacity keys */
-.control-center,
-.notification-row .notification-background .notification,
-.widget-mpris .widget-mpris-player {
-    background-color: rgba(30, 30, 46, $alpha);
-}
-CSS
-swaync-client --reload-css >/dev/null 2>&1 &

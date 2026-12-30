@@ -151,7 +151,7 @@ hl.config({
 hl.config({
     misc = {
         force_default_wallpaper = -1,
-        disable_hyprland_logo   = false,
+        disable_hyprland_logo   = true, -- awww covers it; it is an 8K picture that slowed every login
     },
 })
 
