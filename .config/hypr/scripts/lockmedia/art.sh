@@ -10,10 +10,13 @@ BLUR=10   # how blurred the card background is (higher = blurrier)
 url=$(playerctl metadata mpris:artUrl 2>/dev/null)
 cover=""
 case "$url" in
-    file://*) cover="${url#file://}" ;;
+    file://*) cover="${url#file://}"
+              [ -e "$cover" ] || printf -v cover '%b' "${cover//%/\\x}" ;;     # %20 means a space
     http*)
         cover="$CACHE/$(printf '%s' "$url" | md5sum | cut -c1-16).jpg"
-        [ -s "$cover" ] || curl -sfL --max-time 2 -o "$cover" "$url" || cover="" ;;
+        # Downloaded under another name first, so half a cover is never kept
+        [ -s "$cover" ] || { curl -sfL --max-time 2 -o "$cover.$$" "$url" && mv "$cover.$$" "$cover"; } ||
+            { rm -f "$cover.$$"; cover=""; } ;;
 esac
 [ -n "$cover" ] && [ -s "$cover" ] || cover=""
 

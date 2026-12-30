@@ -4,7 +4,7 @@
     glass.py clock      the time, in bold digits made of the top bar's glass, on a
                         clear picture as big as the screen. hyprlock uses it as a second background,
                         because it fades smoothly between backgrounds
-                        (other pictures just pop)
+                        (other pictures just pop). "clock 0935" draws another minute
     glass.py password   the pill behind the password box
     glass.py player     the media player's card, in the top bar's clear glass
     glass.py panel      the password pill and the whole media player on one
@@ -27,6 +27,14 @@ CACHE = os.path.expanduser("~/.cache/lockmedia")
 DIR = os.path.dirname(os.path.realpath(__file__))
 RUN = os.environ.get("XDG_RUNTIME_DIR", "/tmp")
 SCREEN = (1366, 768)     # screen size
+# Is a moving wallpaper behind the lock screen (see back.sh)? Then the glass can't
+# hold a piece of it, so it's really see-through, and has its own folder.
+try:
+    LIVE = open(RUN + "/lock-live").read().strip() == os.environ["HYPRLAND_INSTANCE_SIGNATURE"]
+except (OSError, KeyError):
+    LIVE = False
+if LIVE:
+    CACHE += "/live"
 FONT = "Adwaita Sans Bold"
 FONT_PX = 184            # size of the clock digits
 CLOCK_SHADOW = 0.18      # strength of the soft shadow around the digits
@@ -39,6 +47,7 @@ S = 2                    # drawn 2x bigger, then shrunk, for smooth edges
 BAR_GLASS = (13, 26, 0.85, 0.58)
 BAR_SHADE = (0.06, 0.08)
 BAR_SOFT = 0.9
+TINT = 0.7               # how dark the glass is over a moving wallpaper
 # how wide the rounded edge is, how far it bends the picture, how strong the
 # light on the rim is, and the brightest the glass may get (white text on it)
 LENS = {
@@ -55,7 +64,7 @@ PLACES = {
 }
 
 
-def lens(mask, wall, edge, bend, rim, lightest, shading=(0.10, 0.12)):
+def lens(mask, wall, edge, bend, rim, lightest, shading=(0.10, 0.12), tint=TINT):
     """the wallpaper seen through clear glass shaped like mask (both S times
     bigger, wall with a margin around it)"""
     import numpy as np
@@ -102,6 +111,9 @@ def lens(mask, wall, edge, bend, rim, lightest, shading=(0.10, 0.12)):
     light = np.asarray(light).astype(np.float32)[..., None] / 255
     rgb *= np.minimum(1, lightest / np.maximum(light, 1e-3))
     base = np.ones((h, w), np.float32)
+    if LIVE:                 # only a dark tint, stronger where white text needs it
+        rgb = np.zeros_like(rgb)
+        base *= (1 - lightest) * tint
 
     # shade just inside the rim gives thickness
     shade = np.exp(-((d - 3.5) / 2.5) ** 2) * (shading[0] + shading[1] * np.clip(ny, 0, 1))
@@ -119,7 +131,7 @@ def lens(mask, wall, edge, bend, rim, lightest, shading=(0.10, 0.12)):
     return Image.fromarray((np.clip(full, 0, 1) * 255).round().astype(np.uint8), "RGBA")
 
 
-def draw_clock(out):
+def draw_clock(out, hhmm):
     """bold digits of clear glass, where the clock sits above the middle"""
     import site
     site.main()
@@ -142,7 +154,7 @@ def draw_clock(out):
     attrs = Pango.AttrList()    # every digit the same width, so nothing wobbles
     attrs.insert(Pango.attr_font_features_new("tnum=1"))
     layout.set_attributes(attrs)
-    layout.set_text(time.strftime("%I:%M").lstrip("0"), -1)    # 12-hour, no AM/PM
+    layout.set_text(f"{int(hhmm[:2]) % 12 or 12}:{hhmm[2:]}", -1)    # 12-hour, no AM/PM
     ink = layout.get_pixel_extents()[0]
     cr.move_to(W / 2 - ink.x - ink.width / 2, H / 2 - ink.y - ink.height / 2)
     PangoCairo.show_layout(cr, layout)
@@ -153,7 +165,7 @@ def draw_clock(out):
     wall = ImageOps.fit(Image.open(WALL).convert("RGB"), SCREEN, Image.LANCZOS)
     wall = wall.crop((x0 - m, y0 - m, x0 + W + m, y0 + H + m)).resize(((W + 2 * m) * S, (H + 2 * m) * S), Image.BICUBIC)
     wall = wall.filter(ImageFilter.GaussianBlur(BAR_SOFT * S))
-    glass = lens(mask, wall, *BAR_GLASS, shading=BAR_SHADE)
+    glass = lens(mask, wall, *BAR_GLASS, shading=BAR_SHADE, tint=0.1)
 
     # a soft shadow around the digits, none inside them
     small = mask.resize((W, H), Image.BOX)
@@ -172,8 +184,6 @@ def draw_clock(out):
 
 
 def draw(kind, out):
-    if kind == "clock":
-        return draw_clock(out)
     import site
     site.main()
     import cairo
@@ -239,22 +249,38 @@ def draw(kind, out):
     os.replace(tmp, out)     # swap in one go, so hyprlock never sees half a picture
 
 
+def only_one(name):
+    """False if another glass.py is already drawing this"""
+    import fcntl
+    global busy              # stays open, and so locked, until this program ends
+    busy = open(f"{RUN}/{name}.busy", "w")
+    try:
+        fcntl.flock(busy, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return False
+    return True
+
+
 def cached(start):
     return [f"{CACHE}/{f}" for f in os.listdir(CACHE) if f.startswith(start) and f.endswith(".png")]
 
 
-def picture(kind):
+def picture(kind, hhmm=""):
     """path of the clock, password or player picture, drawn first if needed"""
-    name = f"clock-{time.strftime('%H%M')}" if kind == "clock" else f"glass-{kind}"
-    out = f"{CACHE}/{name}.png"
+    now = time.strftime("%H%M")
+    hhmm = hhmm or now       # clock.sh also asks for the next minute
+    out = f"{CACHE}/clock-{hhmm}.png" if kind == "clock" else f"{CACHE}/glass-{kind}.png"
     newest = max(os.path.getmtime(WALL), os.path.getmtime(__file__))
     if not os.path.exists(out) or os.path.getmtime(out) < newest:
         os.makedirs(CACHE, exist_ok=True)
-        if kind == "clock":
-            for old in cached("clock-"):
-                os.remove(old)
         try:
-            draw(kind, out)
+            if kind == "clock":
+                draw_clock(out, hhmm)
+                for old in cached("clock-"):
+                    if old not in (out, f"{CACHE}/clock-{now}.png"):
+                        os.remove(old)
+            else:
+                draw(kind, out)
         except Exception as err:
             print(err, file=sys.stderr)
             if kind == "clock":
@@ -342,7 +368,13 @@ def draw_panel(now, out):
 
     glass("player")
     cover = art()
-    rounded(cover, 50, 50, 12, -141, -132)
+    try:
+        rounded(cover, 50, 50, 12, -141, -132)
+    except (OSError, ValueError, SyntaxError):      # not a picture, or a broken one
+        if cover.startswith(CACHE.removesuffix("/live")):
+            os.remove(cover)     # download it again next time
+        cover = DIR + "/no-art.png"
+        rounded(cover, 50, 50, 12, -141, -132)
     write(cut(title or "Nothing playing", 28), 11, "JetBrainsMono Nerd Font Bold", 1.0, 588, -118, False)
     write(cut(" - ".join(t for t in (artist, album) if t), 32), 10, "JetBrainsMono Nerd Font", 0.72, 580, -146, False)
     on, off = 0.92, 0.46     # shuffle and repeat are faded when off
@@ -360,13 +392,9 @@ def draw_panel(now, out):
 
 def panel():
     """draws the panel if anything changed, and notes the newest one in panel-now"""
-    import fcntl
     import zlib
     os.makedirs(CACHE, exist_ok=True)
-    busy = open(f"{RUN}/lock-panel.busy", "w")
-    try:
-        fcntl.flock(busy, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
+    if not only_one("lock-panel"):
         return       # already being drawn
 
     def two_names(tmp, name):       # panel.sh explains why
@@ -411,6 +439,9 @@ def panel():
 kind = sys.argv[1] if len(sys.argv) > 1 else ""
 if kind == "panel":
     panel()
+elif kind == "clock":
+    if only_one("lock-clock"):
+        print(picture(kind, *sys.argv[2:3]))
 elif kind in PLACES:
     print(picture(kind))
 else:

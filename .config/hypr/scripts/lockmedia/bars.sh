@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Lock-screen label: prints the newest music bars (starts bars-daemon.py the first time).
+# hyprlock.conf runs it with a dot in front, in the shell it already has, which costs half as much.
 DIR="$HOME/.config/hypr/scripts/lockmedia"
 OUT="${XDG_RUNTIME_DIR:-/tmp}/lock-cava.txt"
 
@@ -14,9 +15,10 @@ start_bars() {
     exec setsid "$DIR/bars-daemon.py" </dev/null >/dev/null 2>&1
 }
 
-if [ -s "$OUT" ]; then
-    echo "$(<"$OUT")"
-else
-    start_bars &
-    echo " "
-fi
+bars=""
+[ -s "$OUT" ] && bars=$(<"$OUT")
+case "$bars" in
+    "") start_bars & echo " " ;;
+    " ") sleep 0.2; echo " " ;;     # no sound: look 5 times a second instead of 30
+    *) echo "$bars" ;;
+esac

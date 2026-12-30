@@ -27,3 +27,6 @@ __pycache__/
 # Build output (start.sh rebuilds them)
 .config/hypr/wallswipe/wallswipe
 .config/hypr/wallswipe/slide.so
+
+# Build output (load.sh rebuilds it)
+.config/hypr/plugins/livelock/livelock.so

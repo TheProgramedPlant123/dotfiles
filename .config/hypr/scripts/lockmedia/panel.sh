@@ -6,6 +6,8 @@
 # $XDG_RUNTIME_DIR/lock-activity says "hidden" (no such file = shown).
 DIR="$HOME/.config/hypr/scripts/lockmedia"
 CACHE="$HOME/.cache/lockmedia"
+read -r live 2>/dev/null < "${XDG_RUNTIME_DIR:-/tmp}/lock-live"
+[ -n "$live" ] && [ "$live" = "$HYPRLAND_INSTANCE_SIGNATURE" ] && CACHE+="/live"    # moving wallpaper: other glass
 RUN="${XDG_RUNTIME_DIR:-/tmp}"
 
 draw() {
@@ -27,8 +29,9 @@ if [ -e "$last" ] && (( now - at >= 0 && now - at < 950000 )); then
     echo "$last"; exit
 fi
 
-draw &
 read -r activity 2>/dev/null < "$RUN/lock-activity"
+# While hidden, only look for a new song every 5 seconds
+if [ "$activity" != hidden ] || (( now / 1000000 % 5 == 0 )); then draw & fi
 if [ "$activity" = hidden ]; then want="$CACHE/panel-hidden"
 else read -r want 2>/dev/null < "$CACHE/panel-now"; fi
 [ -e "$want-a.png" ] || { echo "$DIR/no-clock.png"; exit; }     # nothing drawn yet

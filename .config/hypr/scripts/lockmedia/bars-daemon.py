@@ -7,9 +7,9 @@ color and how see-through they are). Stops once hyprlock is gone.
 """
 import fcntl
 import os
+import select
 import subprocess
 import threading
-import time
 
 DIR = os.path.dirname(os.path.realpath(__file__))
 RUN = os.environ.get("XDG_RUNTIME_DIR", "/tmp")
@@ -19,8 +19,11 @@ BLOCKS = " ▁▂▃▄▅▆▇█"     # 8 steps per row (ascii_max_range in c
 
 
 def stop_with_hyprlock(cava):
-    while subprocess.run(["pgrep", "-x", "hyprlock"], stdout=subprocess.DEVNULL).returncode == 0:
-        time.sleep(1)
+    try:
+        pid = subprocess.run(["pgrep", "-ox", "hyprlock"], stdout=subprocess.PIPE, text=True).stdout
+        select.select([os.pidfd_open(int(pid))], [], [])     # sleeps until hyprlock is gone
+    except (OSError, ValueError):
+        pass        # already gone
     cava.terminate()
 
 
@@ -43,7 +46,8 @@ for line in cava.stdout:
         cells = (BLOCKS[min(max(v - row * 8, 0), 8)] * 2 for v in bars)
         rows.append(" ".join(cells))
     with open(OUT + ".new", "w") as f:
-        f.write("<span line_height='0.96'>" + "\n".join(rows) + "</span>")
+        # no sound: a single space, which tells bars.sh to rest
+        f.write("<span line_height='0.96'>" + "\n".join(rows) + "</span>" if any(bars) else " ")
     os.replace(OUT + ".new", OUT)
 if os.path.exists(OUT):
     os.remove(OUT)
