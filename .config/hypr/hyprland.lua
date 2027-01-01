@@ -31,7 +31,6 @@ hl.on("hyprland.start", function ()
     hl.exec_cmd("~/.config/hypr/plugins/swipesync/load.sh") -- lets the Waybar bubble follow 3-finger swipes
     hl.exec_cmd("~/.config/hypr/plugins/livelock/load.sh") -- keeps the wallpaper moving on the lock screen
     hl.exec_cmd("swaync")
-    hl.exec_cmd("~/.config/nwg-dock-hyprland/dock.sh start") -- bottom app dock (if turned on)
     hl.exec_cmd("awww-daemon")
     hl.exec_cmd("sleep 1 && awww img ~/Pictures/wallpaper.jpg")
     hl.exec_cmd("~/.config/hypr/wallswipe/start.sh") -- 3-finger swipe up/down changes the wallpaper
@@ -326,6 +325,16 @@ hl.window_rule({
     pin     = true,
 })
 
+-- The network menu (click the Wi-Fi icon), in the same place as the dashboard
+hl.window_rule({
+    name     = "network-menu",
+    match    = { class = "dev.cristian.network" },
+    float    = true,
+    size     = "560 420",
+    move     = "monitor_w-572 52",
+    rounding = 16,
+})
+
 -- Blur whatever is behind Waybar so the bar looks like frosted / liquid glass.
 -- ignore_alpha: the see-through rounded corners don't get blurred.
 hl.layer_rule({
@@ -346,22 +355,6 @@ hl.layer_rule({
 hl.layer_rule({
     name  = "swaync-glass",
     match = { namespace = "^swaync-(control-center|notification-window)$" },
-    blur  = false, -- (it would be the terminal's prism)
-    ignore_alpha = 0.1,
-})
-
--- Blur behind the bottom app dock (nwg-dock-hyprland) so it looks like glass.
-hl.layer_rule({
-    name  = "dock-glass",
-    match = { namespace = "^nwg-dock$" },
-    blur  = false, -- (it would be the terminal's prism)
-    ignore_alpha = 0.1,
-})
-
--- Blur behind the dock's reorder popup (right-click the dock button on Waybar).
-hl.layer_rule({
-    name  = "dockorder-glass",
-    match = { namespace = "^dockorder$" },
     blur  = false, -- (it would be the terminal's prism)
     ignore_alpha = 0.1,
 })

@@ -16,7 +16,8 @@
  *       "bar-x": 12, "bar-y": 8  // the bar's margin-left and margin-top
  *   }
  * It also draws the bar's glass: one pill behind each of the left, middle and
- * right groups, stretching with a spring when a group needs more room.
+ * right groups, stretching with a spring when a group needs more room. With
+ * many apps open, the right one also stretches down (more.c).
  * Build: make -C ~/.config/waybar/wsbubble
  */
 #include "waybar_cffi_module.h"
@@ -31,6 +32,8 @@
 #include <sys/un.h>
 #include <unistd.h>
 #include "../../hypr/wallswipe/strip.h"
+#include "more.h"
+#include "shape.h"
 #include <glib/gstdio.h>
 #include <math.h>
 #include <stdio.h>
@@ -125,6 +128,11 @@ typedef struct {
   gboolean live_on;          /* the glass shows one of its pictures */
   GtkWidget *top;
   gulong top_draw;
+  /* the part of the right pill that hangs down (see more.h) */
+  More *more;
+  guint more_id;
+  int bar_h;                 /* the bar; the window is taller */
+  double drop_x, drop_w, drop_h, vdrop_w, vdrop_h;
 } WS;
 
 /* ---------- talking to Hyprland ---------- */
@@ -189,6 +197,7 @@ static void start_anim(WS *ws) {
 
 static void set_active(WS *ws, int id) {
   if (id < 1 || id > MAXWS || id == ws->active) return;
+  more_close(ws->more);
   ws->swiping = FALSE;
   ws->active = id;
   ws->urgent[id] = 0;
@@ -745,7 +754,8 @@ static float *back_read(GdkRectangle scr, int w, int h) {
   return back;
 }
 
-#define BACK_H(ws, scr) MIN((scr).height, (ws)->bar_y + 100)
+/* 140 rows: as many as wallswipe shares (STRIP_ROWS) */
+#define BACK_H(ws, scr) MIN((scr).height, (ws)->bar_y + 132)
 
 /* read it now (the bar waits) */
 static void back_load(WS *ws) {
@@ -774,8 +784,8 @@ typedef struct {
 } Spot;
 
 struct Lens {
-  double x0, width;
-  int H, from, to, back_w, back_h;
+  Shape shape;
+  int W, rows, from, to, back_w, back_h;
   int *first;  /* per pixel: its first ray (one extra at the end) */
   Spot *spot;  /* per pixel */
   Ray *ray;
@@ -797,50 +807,49 @@ static int ray_aim(WS *ws, Ray *q, int c, double x, double y) {
   return ((iy >> 8) * ws->back_w + (ix >> 8)) * 3 + c;
 }
 
-static Lens *lens_new(WS *ws, int W, int H, double x0, double width) {
+static Lens *lens_new(WS *ws, int W, int H, const Shape *s) {
   Lens *l = g_new0(Lens, 1);
-  double r = MIN(H, width) / 2;
-  int from = MAX(0, (int)floor(x0)), to = MAX(from, MIN(W, (int)ceil(x0 + width))), n = 0;
-  l->x0 = x0;
-  l->width = width;
-  l->H = H;
+  int from = MAX(0, (int)floor(s->x0)), to = MAX(from, MIN(W, (int)ceil(s->x0 + s->width))), n = 0;
+  int rows = MIN(H, (int)ceil(s->h + s->drop_h));
+  l->shape = *s;
+  l->W = W;
+  l->rows = rows;
   l->from = from;
   l->to = to;
   l->back_w = ws->back_w;
   l->back_h = ws->back_h;
-  l->first = g_new(int, (gsize)(to - from) * H + 1);
-  l->spot = g_new(Spot, (gsize)(to - from) * H + 1);
-  l->ray = g_new(Ray, (gsize)(to - from) * H * AA * AA + 1);
-  for (int y = 0, i = 0; y < H; y++)
+  l->first = g_new(int, (gsize)(to - from) * rows + 1);
+  l->spot = g_new(Spot, (gsize)(to - from) * rows + 1);
+  l->ray = g_new(Ray, (gsize)(to - from) * rows * AA * AA + 1);
+  for (int y = 0, i = 0; y < rows; y++)
     for (int x = from; x < to; x++, i++) {
       l->first[i] = n;
       float cover = 0, light = 0;
-      double mid_x = fabs(x + .5 - x0 - width / 2) - (width / 2 - r), mid_y = fabs(y + .5 - H / 2.0) - (H / 2.0 - r);
-      int aa = r - hypot(MAX(mid_x, 0), MAX(mid_y, 0)) - MIN(MAX(mid_x, mid_y), 0) > CALM ? 1 : AA;
+      double mid = shape_in(s, x + .5, y + .5, NULL, NULL);
+      if (mid < -2) { /* nothing but air */
+        l->spot[i] = (Spot){0, 0};
+        continue;
+      }
+      int aa = mid > CALM ? 1 : AA;
       float part = 1.0f / (aa * aa);
       for (int sy = 0; sy < aa; sy++)
         for (int sx = 0; sx < aa; sx++) {
-          double px = x + (sx + .5) / aa - x0, py = y + (sy + .5) / aa;
-          /* distance to the edge (d, inwards) and which way the edge faces */
-          double qx = fabs(px - width / 2) - (width / 2 - r), qy = fabs(py - H / 2.0) - (H / 2.0 - r);
-          double ox = MAX(qx, 0), oy = MAX(qy, 0), far = hypot(ox, oy);
-          double d = r - far - MIN(MAX(qx, qy), 0);
+          double px = x + (sx + .5) / aa, py = y + (sy + .5) / aa;
+          double d = shape_in(s, px, py, NULL, NULL), nx, ny; /* inwards */
           double alpha = CLAMP(d * AA + .5, 0, 1);
           if (alpha <= 0) continue;
           Ray *q = &l->ray[n++];
           int at[3];
           cover += alpha * part;
           if (d >= EDGE) { /* flat glass: straight through, no light on it */
-            for (int c = 0; c < 3; c++) at[c] = ray_aim(ws, q, c, ws->bar_x + x0 + px, ws->bar_y + py);
+            for (int c = 0; c < 3; c++) at[c] = ray_aim(ws, q, c, ws->bar_x + px, ws->bar_y + py);
             q->at = at[1];
             q->red = at[0] - at[1];
             q->blue = at[2] - at[1];
             q->keep = alpha * part;
             continue;
           }
-          double nx = far > 1e-4 ? ox / far : (qx > qy), ny = far > 1e-4 ? oy / far : (qx <= qy);
-          nx *= px < width / 2 ? -1 : 1;
-          ny *= py < H / 2.0 ? -1 : 1;
+          shape_in(s, px, py, &nx, &ny);
           double t = CLAMP(1 - d / EDGE, 0, 1);
           double bend = BEND * (1 - sqrt(CLAMP(1 - t * t, 0, 1)));
           double shade = exp(-pow((d - 3.5) / 2.5, 2)) * (0.06 + 0.08 * CLAMP(ny, 0, 1));
@@ -852,7 +861,7 @@ static Lens *lens_new(WS *ws, int W, int H, double x0, double width) {
           light += shine * alpha * part;
           for (int c = 0; c < 3; c++) {
             double amount = 1 + (c - 1) * FRINGE;
-            at[c] = ray_aim(ws, q, c, ws->bar_x + x0 + px - nx * bend * amount, ws->bar_y + py - ny * bend * amount);
+            at[c] = ray_aim(ws, q, c, ws->bar_x + px - nx * bend * amount, ws->bar_y + py - ny * bend * amount);
           }
           q->at = at[1];
           q->red = at[0] - at[1]; /* a few rows at most */
@@ -861,22 +870,22 @@ static Lens *lens_new(WS *ws, int W, int H, double x0, double width) {
         }
       l->spot[i] = (Spot){light * 255 + .5f, cover * 255 + .5f};
     }
-  l->first[(gsize)(to - from) * H] = n;
+  l->first[(gsize)(to - from) * rows] = n;
   return l;
 }
 
 /* one pill of glass into the bar-sized picture */
-static void glass_pill(WS *ws, Lens **lens, unsigned char *out, int stride, int W, int H,
-                       double x0, double width) {
+static void glass_pill(WS *ws, Lens **lens, unsigned char *out, int stride, int W, int H, const Shape *s) {
   Lens *l = *lens;
-  if (!l || l->x0 != x0 || l->width != width || l->H != H || l->back_w != ws->back_w ||
-      l->back_h != ws->back_h) {
+  if (!l || l->W != W || l->rows > H || l->shape.x0 != s->x0 || l->shape.width != s->width || l->shape.h != s->h ||
+      l->shape.drop_x != s->drop_x || l->shape.drop_w != s->drop_w || l->shape.drop_h != s->drop_h ||
+      l->back_w != ws->back_w || l->back_h != ws->back_h) {
     lens_free(l);
-    l = *lens = lens_new(ws, W, H, x0, width);
+    l = *lens = lens_new(ws, W, H, s);
   }
   const float *back = ws->back;
   int below = ws->back_w * 3;
-  for (int y = 0, i = 0; y < H; y++) {
+  for (int y = 0, i = 0; y < l->rows; y++) {
     guint32 *line = (guint32 *)(out + y * stride);
     for (int x = l->from; x < l->to; x++, i++) {
       guint32 a = l->spot[i].alpha;
@@ -896,11 +905,18 @@ static void glass_pill(WS *ws, Lens **lens, unsigned char *out, int stride, int 
   }
 }
 
+/* the rows of the window with glass in them */
+static int glass_rows(WS *ws) {
+  int all = gtk_widget_get_allocated_height(ws->top);
+  return ws->bar_h && ws->drop_h <= 0 ? MIN(ws->bar_h, all) : all;
+}
+
 /* redraw the whole bar's glass from where the pills are now */
 static void glass_paint(WS *ws) {
   if (!ws->top || !ws->back) return;
-  int W = gtk_widget_get_allocated_width(ws->top), H = gtk_widget_get_allocated_height(ws->top);
+  int W = gtk_widget_get_allocated_width(ws->top), H = glass_rows(ws), was = 0;
   if (W < 2 || H < 2) return;
+  if (ws->glass) was = cairo_image_surface_get_height(ws->glass);
   if (!ws->glass || cairo_image_surface_get_width(ws->glass) != W ||
       cairo_image_surface_get_height(ws->glass) != H) {
     if (ws->glass) cairo_surface_destroy(ws->glass);
@@ -912,11 +928,14 @@ static void glass_paint(WS *ws) {
   memset(out, 0, (size_t)stride * H);
   for (int i = 0; i < 3; i++) {
     Pill *p = &ws->pill[i];
-    if (p->placed && p->right - p->left >= 8)
-      glass_pill(ws, &p->lens, out, stride, W, H, p->left, p->right - p->left);
+    if (!p->placed || p->right - p->left < 8) continue;
+    Shape s = {p->left, p->right - p->left, ws->bar_h ? ws->bar_h : H, 0, 0, 0};
+    if (i == 2 && ws->drop_h > 0) s.drop_x = ws->drop_x, s.drop_w = ws->drop_w, s.drop_h = ws->drop_h;
+    if (s.drop_h > 0 && s.drop_x < s.x0 + MORE_END) s.drop_x = s.x0; /* also while the pill grows */
+    glass_pill(ws, &p->lens, out, stride, W, H, &s);
   }
   cairo_surface_mark_dirty(ws->glass);
-  gtk_widget_queue_draw(ws->top);
+  gtk_widget_queue_draw_area(ws->top, 0, 0, W, MAX(H, was));
 }
 
 /* where a pill wants to be: exactly behind its group of modules */
@@ -932,6 +951,33 @@ static gboolean pill_target(WS *ws, Pill *p, double *l, double *r) {
     *r = x + al.width;
   }
   return TRUE;
+}
+
+/* the part that hangs down; TRUE = it's where it should be */
+static gboolean drop_step(WS *ws, double dt) {
+  double x, w, h;
+  gboolean open = more_drop(ws->more, &x, &w, &h);
+  if (!open && ws->drop_h <= 0) return TRUE;
+  if (open) {
+    if (ws->drop_h <= 0) ws->drop_w = w; /* just opened */
+  } else {
+    x = ws->drop_x, w = ws->drop_w, h = 0;
+  }
+  ws->drop_x = x;
+  for (double t = 0; t < dt; t += 1.0 / 480) {
+    double part = MIN(1.0 / 480, dt - t);
+    spring(&ws->drop_w, &ws->vdrop_w, w, K_PILL, Z_PILL, part);
+    spring(&ws->drop_h, &ws->vdrop_h, h, K_PILL, Z_PILL, part);
+  }
+  gboolean done = open ? fabs(ws->drop_h - h) < 0.1 && fabs(ws->vdrop_h) < 1 && fabs(ws->drop_w - w) < 0.1 && fabs(ws->vdrop_w) < 1
+                       : ws->drop_h < 0.5; /* gone: no bouncing into the bar */
+  if (done) {
+    ws->drop_w = w;
+    ws->drop_h = h;
+    ws->vdrop_w = ws->vdrop_h = 0;
+  }
+  more_progress(ws->more, ws->drop_h);
+  return done;
 }
 
 static gboolean pills_step(GtkWidget *w, GdkFrameClock *clock, gpointer data) {
@@ -958,6 +1004,7 @@ static gboolean pills_step(GtkWidget *w, GdkFrameClock *clock, gpointer data) {
       done = FALSE;
     }
   }
+  if (!drop_step(ws, dt)) done = FALSE;
   glass_paint(ws);
   if (!done) return G_SOURCE_CONTINUE;
   ws->pill_tick = 0;
@@ -982,6 +1029,9 @@ static void pills_retarget(WS *ws) {
       move = TRUE;
     }
   }
+  double x, w, h = 0;
+  if (!more_drop(ws->more, &x, &w, &h)) h = 0;
+  if (fabs(h - ws->drop_h) > 0.1 || (h > 0 && (fabs(w - ws->drop_w) > 0.1 || fabs(x - ws->drop_x) > 0.1))) move = TRUE;
   if (move && !ws->pill_tick) {
     ws->pill_us = 0;
     ws->pill_tick = gtk_widget_add_tick_callback(ws->top, pills_step, ws, NULL);
@@ -1267,14 +1317,14 @@ static gboolean live_glass(gint fd, GIOCondition cond, gpointer data) {
     return G_SOURCE_CONTINUE;
   int seq = g_atomic_int_get(&ws->live->seq);
   const guchar *px = (const guchar *)(ws->live + 1) + (seq & 1) * (gsize)ws->live->w * ws->live->h * 4;
-  int H = gtk_widget_get_allocated_height(ws->top);
+  int H = ws->bar_h ? ws->bar_h : gtk_widget_get_allocated_height(ws->top);
   int pad = 2 + MAX(0, (int)(BEND * (1 + FRINGE)) - H), y0 = ws->bar_y - pad, y1 = ws->bar_y + H + pad;
   if (ws->pill_tick) { /* they are on the move */
-    back_live(ws, px, 0, ws->back_w, y0, y1);
+    back_live(ws, px, 0, ws->back_w, y0, ws->drop_h > 0 ? ws->back_h : y1);
   } else {
     for (int i = 0; i < 3; i++) {
       Pill *p = &ws->pill[i];
-      if (p->placed) back_live(ws, px, ws->bar_x + p->left - 2, ws->bar_x + p->right + 3, y0, y1);
+      if (p->placed) back_live(ws, px, ws->bar_x + p->left - 2, ws->bar_x + p->right + 3, y0, i == 2 && ws->drop_h > 0 ? y1 + (int)ws->drop_h + pad : y1);
     }
   }
   glass_paint(ws);
@@ -1345,6 +1395,19 @@ static void on_wall_file(GFileMonitor *m, GFile *f, GFile *other, GFileMonitorEv
   load_start(ws, 0, 0, 0);
 }
 
+static void on_more(void *data) { pills_retarget(data); }
+
+/* not while the window is still being put together */
+static gboolean more_start(gpointer data) {
+  WS *ws = data;
+  if (ws->top && gtk_widget_get_allocated_height(ws->top) < 2) return G_SOURCE_CONTINUE;
+  ws->more_id = 0;
+  if (!ws->top) return G_SOURCE_REMOVE;
+  ws->bar_h = gtk_widget_get_allocated_height(ws->top);
+  ws->more = more_new(ws->top, ws->bar_h, on_more, ws);
+  return G_SOURCE_REMOVE;
+}
+
 static void on_realize(GtkWidget *w, gpointer data) {
   WS *ws = data;
   if (ws->top) return;
@@ -1355,6 +1418,7 @@ static void on_realize(GtkWidget *w, gpointer data) {
   if (strip_open(ws)) ws->strip_seq = g_atomic_int_get(&ws->strip->seq); /* an old picture */
   strip_close(ws);
   gtk_widget_queue_draw(ws->top);
+  ws->more_id = g_timeout_add(50, more_start, ws);
 }
 
 static void glass_start(WS *ws) {
@@ -1382,6 +1446,9 @@ static void glass_start(WS *ws) {
 }
 
 static void glass_stop(WS *ws) {
+  if (ws->more_id) g_source_remove(ws->more_id);
+  more_free(ws->more);
+  ws->more = NULL;
   if (ws->loading) g_cancellable_cancel(ws->loading);
   g_clear_object(&ws->loading);
   live_stop(ws);

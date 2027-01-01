@@ -21,7 +21,7 @@ window#waybar {
 
 /* ---- Icons and text sit straight on the glass, in soft white ---- */
 #custom-power,
-#custom-dock,
+#tray-more,
 #workspaces,
 #custom-dashboard,
 #tray,
@@ -42,7 +42,7 @@ window#waybar {
 
 /* hovering lights up a soft glass pill behind the item */
 #custom-power:hover,
-#custom-dock:hover,
+#tray-more:hover,
 #custom-dashboard:hover,
 #bluetooth:hover,
 #network:hover,
@@ -120,26 +120,22 @@ window#waybar {
 }
 #pulseaudio.muted,
 #bluetooth.off,
-#bluetooth.disabled,
-#network.disabled,
-#network.disconnected {
+#bluetooth.disabled {
     color: rgba(255, 255, 255, 0.40);
 }
 
-/* Dock button: faded when the dock is off */
-#custom-dock {
-    padding: 0 12px 0 10px;
+/* The little labels that show when you point at something */
+tooltip {
+    background-color: rgba(12, 12, 16, 0.85);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    border-radius: 10px;
 }
-#custom-dock.off {
-    color: rgba(255, 255, 255, 0.35);
+tooltip label {
+    color: rgba(255, 255, 255, 0.92);
+    padding: 2px 6px;
 }
 
 #custom-dashboard {
-    padding: 0 10px 0 14px;
-}
-
-#custom-power {
-    margin-left: 4px;
     padding: 0 10px 0 14px;
 }
 
@@ -149,7 +145,46 @@ window#waybar {
 .modules-right {
     padding: 0 5px;
 }
-#custom-power {
-    margin-left: 1px;
-    padding: 0 12px 0 14px;
+
+/* ---- The right side: the same 16px between everything ----
+   This version of the font knows how wide each icon really is, so icons sit
+   in the middle of their hover bubble. */
+.modules-right label {
+    font-family: "JetBrainsMono Nerd Font Propo";
 }
+#tray,
+#tray-more,
+#bluetooth,
+#network,
+#battery,
+#pulseaudio,
+#custom-power {
+    margin: 5px 0;
+    padding: 0 7px;
+}
+#tray-more,
+#bluetooth,
+#network,
+#custom-power {
+    font-size: 16px;
+}
+/* the Wi-Fi pictures */
+#network.wifi,
+#network.linked,
+#network.disconnected,
+#network.disabled {
+    min-width: 16px;
+    background-repeat: no-repeat;
+    background-position: center;
+    background-image: url("icons/wifi-off.svg");
+}
+#network.wifi {
+    background-image: url("icons/wifi-on.svg");
+}
+/* room for "100%", so nothing moves when the numbers change */
+#battery,
+#pulseaudio {
+    min-width: 56px;
+    padding: 0 1px;
+}
+

@@ -17,7 +17,6 @@ Big thanks to them for the starting point. See [Credits](#credits) below.
 | Dashboard popup | Textual (Python) app | `.config/dashboard/` |
 | Notifications + control center | swaync | `.config/swaync/` |
 | Lock screen | hyprlock | `.config/hypr/hyprlock.conf` |
-| Bottom dock | nwg-dock-hyprland | `.config/nwg-dock-hyprland/` |
 | Logout menu | wlogout | `.config/wlogout/` |
 | Terminal | ghostty | `.config/ghostty/` |
 | Audio visualizer | cava | `.config/cava/` |
@@ -29,7 +28,8 @@ Big thanks to them for the starting point. See [Credits](#credits) below.
 ### Highlights
 
 - **Waybar**: one floating glass bar with five workspace pills that cross-fade
-  smoothly, plus buttons for the power menu, the dock and the dashboard.
+  smoothly, plus a power button, a Wi-Fi icon that opens a network
+  menu, and three dots that stretch the glass down when many apps are open.
 - **Dashboard**: click the icon on the far right of the bar. It has panels for
   system info, the weather, daily integral links and media (playerctl controls,
   Spotify volume, a seek bar and cava bars). Click a panel's title or press
@@ -39,8 +39,6 @@ Big thanks to them for the starting point. See [Credits](#credits) below.
   cover, and it has live cava bars and clickable play/pause/skip.
 - **Notifications**: a glass control center with a built-in Wi-Fi menu
   (`wifi_menu.py`) that asks for the password when a network is locked.
-- **Dock**: turn it on and off from the Waybar dock button. Right-click that
-  button to drag your pinned apps into a new order.
 - **Opacity keys**: change how see-through windows are, live, and keep the
   setting after a reload.
 
@@ -76,7 +74,7 @@ Big thanks to them for the starting point. See [Credits](#credits) below.
    ```sh
    sudo pacman -S hyprland hyprlock hypridle waybar swaync rofi ghostty cava \
        playerctl brightnessctl fastfetch python stow ttf-jetbrains-mono-nerd
-   yay -S wlogout nwg-dock-hyprland awww
+   yay -S wlogout awww
    ```
 
    For the full app list I started from, see `.config/viegphunt/install_archpkg.sh`.

@@ -6,7 +6,7 @@
     "margin-right": 12,    // gap on the right
     "modules-left": ["clock"],          // time and date
     "modules-center": ["cffi/wsbubble"],
-    "modules-right": ["custom/dock", "tray", "bluetooth", "network", "battery", "pulseaudio", "custom/power"],
+    "modules-right": ["tray", "bluetooth", "network", "battery", "pulseaudio", "custom/power"],
 
     "custom/dashboard": {
         "format": "󰕮 ",
@@ -14,17 +14,8 @@
         "on-click": "~/.config/dashboard/toggle.sh",
     },
 
-    "custom/dock": {
-        "exec": "~/.config/nwg-dock-hyprland/dock.sh status",
-        "return-type": "json",
-        "interval": "once",
-        "signal": 9,
-        "on-click": "~/.config/nwg-dock-hyprland/dock.sh toggle",
-        "on-click-right": "~/.config/nwg-dock-hyprland/reorder.py",  // reorder pinned apps
-    },
-
     "custom/power": {
-        "format" : "⭘ ",
+        "format": "⭘",
         "tooltip": false,
         "on-click": "wlogout -b 5",
     },
@@ -47,25 +38,32 @@
 
     "tray": {
         "icon-size": 20.5,
-        "spacing": 15,
+        "spacing": 16,
         "cursor": true,
     },
 
     "bluetooth": {
-        "format": " 󰂯 ",
-        "format-disabled": " 󰂲 ",
-        "format-off": " 󰂲 ",  // switched off in the Bluetooth window
-        "format-connected": " 󰂱 ",
+        "format": "󰂯",
+        "format-disabled": "󰂲",
+        "format-off": "󰂲",  // switched off in the Bluetooth window
+        "format-connected": "󰂱",
         "on-click": "blueman-manager",
     },
 
+    // Only an icon; the name shows when you point at it. The Wi-Fi icons are
+    // pictures (icons/wifi-on.svg, wifi-off.svg), put there by style.css
     "network": {
-        "format-wifi": "  {essid}",
-        "format-ethernet": "  Ethernet",
-        "format-linked": "  Linked (No IP)",
-        "format-disconnected": "  Disconnected",
-        "format-disabled": "  Disconnected",  // Wi-Fi switched off
-        "tooltip": false,
+        "format-wifi": " ",
+        "format-ethernet": "󰈀",
+        "format-linked": " ",
+        "format-disconnected": " ",
+        "format-disabled": " ",  // Wi-Fi switched off
+        "tooltip-format-wifi": "{essid}",
+        "tooltip-format-ethernet": "Ethernet",
+        "tooltip-format-linked": "Connected, but no internet address",
+        "tooltip-format-disconnected": "Not connected",
+        "tooltip-format-disabled": "Wi-Fi is off",
+        "on-click": "~/.config/waybar/network.sh",  // network menu in a small terminal
     },
 
     "battery": {
@@ -79,36 +77,27 @@
         "format-plugged": " {capacity}%",
         "format-charging": " {capacity}%",
         "format-alt": "{icon} {capacity}%",
-        "format-icons": [" ", " ", " ", " ", " "],
+        "format-icons": ["", "", "", "", ""],
         "tooltip-format": "{time}",
         "cursor": false,
     },
 
     "pulseaudio": {
         "format": "{icon} {volume}%",
-        "format-muted": "  {volume}%",
+        "format-muted": " {volume}%",
         "format-bluetooth": " {volume}%",
-        "format-bluetooth-muted": "  {volume}%",
+        "format-bluetooth-muted": " {volume}%",
         "format-icons": {
-            "headphone": " ",
-            "headset": " ",
-            "default": [" "],
+            "headphone": "",
+            "headset": "",
+            "default": [""],
         },
         "on-click": "pavucontrol",
     },
 
     "clock": {
         "format": "{:%a %m/%d/%Y ~ %I:%M}",
-        "tooltip-format": "<span size='15000'><tt>{calendar}</tt></span>",
-        "calendar": {
-            "mode": "month",
-            "format": {
-                "months": "<span color='#F5C2E7'><b>{}</b></span>",
-                "weekdays": "<span color='#89B4FA'><b>{}</b></span>",
-                "days": "<span color='#CDD6F4'><b>{}</b></span>",
-                "today": "<span color='#F9E2AF'><b>{}</b></span>",
-            }
-        },
+        "tooltip": false,
         "on-click": "swaync-client -t -sw",
     }
 }
