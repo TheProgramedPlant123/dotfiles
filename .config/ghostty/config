@@ -11,6 +11,7 @@ palette = 7=#c0c0c0
 palette = 8=#5e5e5e
 palette = 15=#ababab
 background-opacity = 0.55
+background-blur = true
 custom-shader = glass.glsl
 custom-shader-animation = false
 window-padding-x = 12

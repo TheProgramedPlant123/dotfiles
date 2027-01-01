@@ -34,7 +34,6 @@
    Apple does the same for big panels. No white tint: a thin line of light
    on the rim, and a little shade just inside it. */
 .control-center {
-    backdrop-filter: blur(20px);   /* GTK4: ask Hyprland to blur behind the panel */
     background-color: rgba(12, 12, 16, 0.60);
     background-image: none;
     border: 1px solid;
@@ -62,7 +61,6 @@
 }
 /* Pop-up notifications: ask Hyprland to blur behind them too */
 .floating-notifications .notification-row .notification-background .notification {
-    backdrop-filter: blur(20px);
 }
 .control-center .notification-row .notification-background .notification {
     background-color: rgba(0, 0, 0, 0.12);

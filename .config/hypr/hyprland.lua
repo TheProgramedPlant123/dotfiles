@@ -87,11 +87,23 @@ hl.config({
             render_power = 1,
             color        = 0xee1a1a1a,
         },
+        -- Prism glass for the terminal: what is behind it bends and splits into rainbow
+        -- colors near the edge. The look itself is in shaders/acrylicfinish.frag (read
+        -- when Hyprland starts). On/off: scripts/prism.sh
         blur = {
-            enabled   = false,
-            size      = 5,        -- softer, creamier blur
-            passes    = 5,
-            vibrancy  = 0.45,     -- colors behind the glass come through stronger
+            enabled    = saved_opacity("hypr_prism", 1) == 1,
+            variant    = "acrylic",
+            size       = 1,        -- no real blur, the glass is clear
+            passes     = 1,
+            noise      = 0,
+            contrast   = 1,
+            brightness = 1,
+            vibrancy   = 0,
+            acrylic = {
+                refraction = 48,   -- how far the edge bends the picture, in pixels (48 is the most)
+                bulb       = 48,   -- how far in from the edge it reaches, in pixels
+                aberration = 0.25, -- how wide the rainbow is (0 to 0.25)
+            },
         },
     },
 
@@ -298,6 +310,9 @@ hl.window_rule({
 -- Ghostty already draws its own rim, so don't give it a second one
 hl.window_rule({ name = "ghostty-own-rim", match = { class = "com.mitchellh.ghostty" }, border_size = 0 })
 
+-- Prism glass is only for the terminal
+hl.window_rule({ name = "prism-only-terminal", match = { class = "negative:^com\\.mitchellh\\.ghostty$" }, no_blur = true })
+
 -- Dolphin has its own glass theme; don't fade the whole window, pictures included
 hl.window_rule({ name = "dolphin-solid-pictures", match = { class = "org.kde.dolphin" }, opacity = "1.0 override 1.0 override" })
 
@@ -316,7 +331,7 @@ hl.window_rule({
 hl.layer_rule({
     name  = "waybar-glass",
     match = { namespace = "^waybar$" },
-    blur  = true,
+    blur  = false, -- (it would be the terminal's prism)
     ignore_alpha = 0.1,
 })
 
@@ -324,14 +339,14 @@ hl.layer_rule({
 hl.layer_rule({
     name  = "wlogout-glass",
     match = { namespace = "^logout_dialog$" },
-    blur  = true,
+    blur  = false, -- (it would be the terminal's prism)
 })
 
 -- Blur behind the notification center and notification popups (swaync) so they look like glass.
 hl.layer_rule({
     name  = "swaync-glass",
     match = { namespace = "^swaync-(control-center|notification-window)$" },
-    blur  = true,
+    blur  = false, -- (it would be the terminal's prism)
     ignore_alpha = 0.1,
 })
 
@@ -339,7 +354,7 @@ hl.layer_rule({
 hl.layer_rule({
     name  = "dock-glass",
     match = { namespace = "^nwg-dock$" },
-    blur  = true,
+    blur  = false, -- (it would be the terminal's prism)
     ignore_alpha = 0.1,
 })
 
@@ -347,7 +362,7 @@ hl.layer_rule({
 hl.layer_rule({
     name  = "dockorder-glass",
     match = { namespace = "^dockorder$" },
-    blur  = true,
+    blur  = false, -- (it would be the terminal's prism)
     ignore_alpha = 0.1,
 })
 
