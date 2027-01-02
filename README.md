@@ -65,40 +65,45 @@ Big thanks to them for the starting point. See [Credits](#credits) below.
 | `Super + drag` (left / right mouse) | Move / resize window |
 
 ## Install
+These are my personal configs (my paths, `/home/cristian/...`, monitor and apps). Read them first. Start from Arch with sudo and internet.
 
-> These are my personal configs. They have my paths (`/home/cristian/...`),
-> my monitor and my apps in them, so read them before you copy them.
+```sh
+# 1. Packages
+sudo pacman -S --needed hyprland hyprlock hypridle waybar swaync rofi ghostty cava awww \
+  playerctl brightnessctl fastfetch stow ttf-jetbrains-mono-nerd \
+  zsh fzf zoxide eza git curl base-devel wayland-protocols gtk-layer-shell gtk4-layer-shell \
+  python python-gobject python-cairo python-pillow python-numpy imagemagick ffmpeg \
+  dolphin kvantum hyprpolkitagent batsignal power-profiles-daemon btop pavucontrol networkmanager bluez bluez-utils blueman pipewire-pulse wireplumber
+sudo systemctl enable --now NetworkManager bluetooth power-profiles-daemon
+systemctl --user enable hypridle hyprpolkitagent
 
-1. Install the packages. On Arch:
+# 2. AUR (installs yay first)
+git clone https://aur.archlinux.org/yay.git ~/yay && (cd ~/yay && makepkg -si)
+yay -S oh-my-posh-bin wlogout
 
-   ```sh
-   sudo pacman -S hyprland hyprlock hypridle waybar swaync rofi ghostty cava \
-       playerctl brightnessctl fastfetch python stow ttf-jetbrains-mono-nerd
-   yay -S wlogout awww
-   ```
+# 3. Link the configs; existing ones move to ~/old-config
+git clone https://github.com/TheProgramedPlant123/dotfiles ~/Dotfiles
+cd ~/Dotfiles
+mkdir -p ~/.config ~/old-config
+for f in .config/* .zshrc .tmux.conf; do [ -e ~/$f ] && [ ! -L ~/$f ] && mv ~/$f ~/old-config/; done
+stow .
 
-   For the full app list I started from, see `.config/viegphunt/install_archpkg.sh`.
+# 4. Build the parts that don't build themselves
+make -C ~/.config/waybar/wsbubble
+cd ~/.config/hypr/scripts/lockmedia
+make -C lock-activity-src && cp lock-activity-src/lock-activity . && make -C lock-activity-src clean
 
-2. Clone the repo and link the configs into place with
-   [GNU Stow](https://www.gnu.org/software/stow/). **Move your existing
-   `~/.config/<app>` folders out of the way first**, because Stow won't
-   overwrite them.
+# 5. Dashboard
+cd ~/.config/dashboard
+python -m venv .venv && .venv/bin/pip install -r requirements.txt
 
-   ```sh
-   git clone https://github.com/TheProgramedPlant123/dotfiles ~/Dotfiles
-   cd ~/Dotfiles
-   stow .
-   ```
+# 6. Shell and wallpaper
+chsh -s /usr/bin/zsh
+mkdir -p ~/Pictures   # then save a picture as ~/Pictures/wallpaper.jpg
+```
+Then log out and into Hyprland.
 
-3. Set up the dashboard's Python environment:
-
-   ```sh
-   cd ~/.config/dashboard
-   python -m venv .venv
-   .venv/bin/pip install -r requirements.txt
-   ```
-
-4. Log out and back in to Hyprland.
+Optional: `bat neovim tmux` (shell previews, editor), `spotify` (AUR, Super+M), `linux-wallpaperengine-git` (AUR, live wallpapers), Zen Browser from Flatpak (Super+Z), Claude Code (Super+A).
 
 ## Credits
 

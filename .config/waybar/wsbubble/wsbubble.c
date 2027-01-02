@@ -126,6 +126,9 @@ typedef struct {
   guint live_id, live_end;
   gint64 live_us;
   gboolean live_on;          /* the glass shows one of its pictures */
+  guchar *seen;              /* a copy of the last one drawn */
+  gsize seen_bytes;          /* how much of it the next one is held against; 0 = draw */
+  double seen_key[17];       /* where the pills were then */
   GtkWidget *top;
   gulong top_draw;
   /* the part of the right pill that hangs down (see more.h) */
@@ -648,6 +651,7 @@ static void back_set(WS *ws, float *back, int w, int h) {
   }
   g_free(gray);
   g_free(light);
+  ws->seen_bytes = 0; /* the next live picture is drawn, whatever it holds */
   g_free(ws->back);
   ws->back = back;
   ws->back_w = w;
@@ -1319,15 +1323,32 @@ static gboolean live_glass(gint fd, GIOCondition cond, gpointer data) {
   const guchar *px = (const guchar *)(ws->live + 1) + (seq & 1) * (gsize)ws->live->w * ws->live->h * 4;
   int H = ws->bar_h ? ws->bar_h : gtk_widget_get_allocated_height(ws->top);
   int pad = 2 + MAX(0, (int)(BEND * (1 + FRINGE)) - H), y0 = ws->bar_y - pad, y1 = ws->bar_y + H + pad;
-  if (ws->pill_tick) { /* they are on the move */
-    back_live(ws, px, 0, ws->back_w, y0, ws->drop_h > 0 ? ws->back_h : y1);
-  } else {
-    for (int i = 0; i < 3; i++) {
-      Pill *p = &ws->pill[i];
-      if (p->placed) back_live(ws, px, ws->bar_x + p->left - 2, ws->bar_x + p->right + 3, y0, i == 2 && ws->drop_h > 0 ? y1 + (int)ws->drop_h + pad : y1);
+  /* Most pictures are the same behind the bar as the one before: skip those.
+   * Nothing further down than 48 rows below the glass can change it. */
+  int rows = CLAMP(y1 + 48 + (ws->drop_h > 0 ? (int)ws->drop_h + pad : 0), 0, ws->back_h);
+  gsize bytes = (gsize)ws->back_w * rows * 4, all = (gsize)ws->back_w * ws->back_h * 4;
+  Pill *q = ws->pill;
+  double key[17] = {ws->bar_x, ws->bar_y, H, ws->drop_x, ws->drop_w, ws->drop_h,
+                    gtk_widget_get_allocated_width(ws->top), glass_rows(ws),
+                    q[0].placed, q[0].left, q[0].right, q[1].placed, q[1].left, q[1].right,
+                    q[2].placed, q[2].left, q[2].right};
+  if (!ws->live_on || ws->pill_tick || ws->seen_bytes != bytes || memcmp(key, ws->seen_key, sizeof key) ||
+      memcmp(ws->seen, px, bytes)) {
+    /* draw from a copy, so what is remembered is what was drawn */
+    ws->seen = g_realloc(ws->seen, all);
+    memcpy(ws->seen, px, all);
+    if (ws->pill_tick) { /* they are on the move */
+      back_live(ws, ws->seen, 0, ws->back_w, y0, ws->drop_h > 0 ? ws->back_h : y1);
+    } else {
+      for (int i = 0; i < 3; i++) {
+        Pill *p = &ws->pill[i];
+        if (p->placed) back_live(ws, ws->seen, ws->bar_x + p->left - 2, ws->bar_x + p->right + 3, y0, i == 2 && ws->drop_h > 0 ? y1 + (int)ws->drop_h + pad : y1);
+      }
     }
+    glass_paint(ws);
+    memcpy(ws->seen_key, key, sizeof key);
+    ws->seen_bytes = ws->pill_tick ? 0 : bytes; /* after moving, draw once more */
   }
-  glass_paint(ws);
   ws->live_on = TRUE;
   ws->live_us = g_get_monotonic_time();
   if (!ws->live_end) ws->live_end = g_timeout_add_seconds(1, live_over, ws);
@@ -1472,6 +1493,7 @@ static void glass_stop(WS *ws) {
   if (ws->glass) cairo_surface_destroy(ws->glass);
   for (int i = 0; i < 3; i++) lens_free(ws->pill[i].lens);
   g_free(ws->back);
+  g_free(ws->seen);
 }
 
 /* ---------- mouse ---------- */

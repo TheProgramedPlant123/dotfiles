@@ -7,7 +7,7 @@
 HISTSIZE=5000
 HISTFILE=~/.zsh_history
 SAVEHIST=$HISTSIZE
-HISTDUP=erase
+setopt hist_ignore_all_dups hist_save_no_dups extended_history
 setopt appendhistory
 setopt sharehistory
 
@@ -33,17 +33,33 @@ if [ ! -d "$ZINIT_HOME" ]; then
     mkdir -p "$(dirname $ZINIT_HOME)"
     git clone https://github.com/zdharma-continuum/zinit.git "$ZINIT_HOME"
 fi
-source "${ZINIT_HOME}/zinit.zsh"
+# zinit takes longer to start than all the plugins together, so it only starts
+# when you call it (zinit update, ...)
+zinit() { unfunction zinit; source "${ZINIT_HOME}/zinit.zsh"; zinit "$@" }
+alias zi=zinit
 
-# Add in zsh plugins
-zinit light zsh-users/zsh-syntax-highlighting
-zinit light zsh-users/zsh-completions
-zinit light zsh-users/zsh-autosuggestions
-zinit light Aloxaf/fzf-tab
+# Add in zsh plugins, straight from zinit's folder (zinit downloads a missing one)
+_plugin() {
+    local file=${ZINIT_HOME:h}/plugins/${1/\//---}/${1:t}.plugin.zsh
+    if [[ -f $file ]]; then source $file; else zinit light $1; fi
+}
+_plugin zsh-users/zsh-syntax-highlighting
+_plugin zsh-users/zsh-completions
+_plugin zsh-users/zsh-autosuggestions
+_plugin Aloxaf/fzf-tab
+fpath=(${ZINIT_HOME:h}/completions $fpath)
 
 # ─── Completion ──────────────────────────────────────────────────
-autoload -Uz compinit && compinit
-zinit cdreplay -q
+# The full check is slow, so only do it when a completion folder has changed
+autoload -Uz compinit
+_dump=~/.zcompdump
+_new=($^fpath(N/e:'[[ $REPLY -nt $_dump ]]':))
+if [[ -s $_dump && $#_new -eq 0 ]]; then
+    compinit -C
+else
+    compinit && touch $_dump
+fi
+unset _dump _new
 
 # Completion styling
 zstyle ':completion:*' matcher-list 'm:{A-Za-z}={A-Za-z}'
@@ -59,17 +75,17 @@ elif [ -f "$realpath" ]; then
 fi
 '
 
+# Prepare the gray suggestions once per terminal, not again at every prompt
+ZSH_AUTOSUGGEST_MANUAL_REBIND=1
+
 # ─── Aliases ─────────────────────────────────────────────────────
-alias ls='eza --icons --color=always'
-alias ll='eza --icons --color=always -l'
-alias la='eza --icons --color=always -a'
-alias lla='eza --icons --color=always -la'
-alias lt='eza --icons --color=always -a --tree --level=1'
-alias grep='grep --color=always'
+alias ls='eza --icons --color=auto'
+alias ll='eza --icons --color=auto -l'
+alias la='eza --icons --color=auto -a'
+alias lla='eza --icons --color=auto -la'
+alias lt='eza --icons --color=auto -a --tree --level=1'
+alias grep='grep --color=auto'
 alias vim='nvim'
-alias lzg='lazygit'
-alias lzd='lazydocker'
-alias cbonsai='cbonsai -l -i -w 1'
 
 # ─── Python Venv Functions ─────────────────────────────────────────
 _activate_venv() { 
@@ -90,7 +106,6 @@ mkvenv() {
 }
 
 venv() { _activate_venv "${1:-.venv}" }
-pwnvenv() { _activate_venv "$HOME/pwndbg/.venv" }
 
 # ─── Tools Init ──────────────────────────────────────────────────
 # Setup bat (better than cat)
@@ -105,21 +120,28 @@ setopt interactivecomments
 
 
 # Pokemon startup
-_fetch() { ~/.config/fastfetch/fit.sh "$HOME/.config/fastfetch/config.jsonc" $COLUMNS $LINES }
+_fetch() { _fetch_size="$COLUMNS $LINES"; ~/.config/fastfetch/fit.sh "$HOME/.config/fastfetch/config.jsonc" $COLUMNS $LINES }
 clear && _fetch
 # redraw it when the window is resized, until you run your first command
 _fetch_done() { _fetch_over=1 }
 autoload -Uz add-zsh-hook && add-zsh-hook preexec _fetch_done
 TRAPWINCH() {
-    [[ -z $_fetch_over ]] || return 0
+    # only at the prompt: in the middle of the start-up it breaks the prompt below
+    [[ -z $_fetch_over ]] && zle || return 0
     clear; _fetch
-    zle && zle reset-prompt
+    zle reset-prompt
+    return 0
 }
 
 # Initialize Oh-My-Posh
 eval "$(oh-my-posh init zsh --config ~/.config/ohmyposh/arch-gray.omp.json)"
-export PATH=$PATH:~/.spicetify
-export PATH=$PATH:~/.spicetify
+# if the window was resized during the start-up, draw it again once before the first prompt
+_fetch_fit() {
+    add-zsh-hook -d precmd _fetch_fit
+    [[ $_fetch_size == "$COLUMNS $LINES" ]] || { clear; _fetch }
+}
+add-zsh-hook precmd _fetch_fit
 
-export PATH=~/.npm-global/bin:$PATH
-export PATH="$HOME/.local/bin:$PATH"
+
+typeset -U path   # no doubles
+path=(~/.local/bin ~/.npm-global/bin $path ~/.spicetify)

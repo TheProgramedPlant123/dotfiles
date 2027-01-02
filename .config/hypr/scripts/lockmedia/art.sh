@@ -14,6 +14,9 @@ case "$url" in
               [ -e "$cover" ] || printf -v cover '%b' "${cover//%/\\x}" ;;     # %20 means a space
     http*)
         cover="$CACHE/$(printf '%s' "$url" | md5sum | cut -c1-16).jpg"
+        # A new song: drop covers, and what was made from them, older than a month
+        [ -s "$cover" ] || find "$CACHE" -maxdepth 1 -type f -mtime +30 -regextype posix-extended \
+            -regex '.*/[0-9a-f]{16}(\.jpg|-(nc|bg)[0-9]+\.png)' -delete 2>/dev/null
         # Downloaded under another name first, so half a cover is never kept
         [ -s "$cover" ] || { curl -sfL --max-time 2 -o "$cover.$$" "$url" && mv "$cover.$$" "$cover"; } ||
             { rm -f "$cover.$$"; cover=""; } ;;

@@ -27,13 +27,15 @@ local menu        = "rofi -show drun"
 -------------------
 
 hl.on("hyprland.start", function ()
-    hl.exec_cmd("waybar")
+    -- keep.sh: writes messages to the journal and restarts the program if it crashes
+    hl.exec_cmd("~/.config/hypr/scripts/keep.sh waybar ~/.config/waybar/start.sh")
     hl.exec_cmd("~/.config/hypr/plugins/swipesync/load.sh") -- lets the Waybar bubble follow 3-finger swipes
     hl.exec_cmd("~/.config/hypr/plugins/livelock/load.sh") -- keeps the wallpaper moving on the lock screen
-    hl.exec_cmd("swaync")
-    hl.exec_cmd("awww-daemon")
+    hl.exec_cmd("~/.config/hypr/scripts/keep.sh swaync swaync")
+    hl.exec_cmd("batsignal -n BAT0 -w 25 -c 12 -m +30") -- warns before the battery runs out
+    hl.exec_cmd("~/.config/hypr/scripts/keep.sh awww-daemon awww-daemon")
     hl.exec_cmd("sleep 1 && awww img ~/Pictures/wallpaper.jpg")
-    hl.exec_cmd("~/.config/hypr/wallswipe/start.sh") -- 3-finger swipe up/down changes the wallpaper
+    hl.exec_cmd("~/.config/hypr/scripts/keep.sh wallswipe ~/.config/hypr/wallswipe/start.sh") -- 3-finger swipe up/down changes the wallpaper
 end)
 
 -------------------------------
@@ -194,7 +196,8 @@ hl.gesture({
 
 -- 3 fingers up / down: next / previous wallpaper, with the ASCII band
 -- (pcall: if that file is missing or broken, the rest of this config, keys included, still loads)
-pcall(dofile, os.getenv("HOME") .. "/.config/hypr/wallswipe/gesture.lua")
+local ok, err = pcall(dofile, os.getenv("HOME") .. "/.config/hypr/wallswipe/gesture.lua")
+if not ok then hl.notification.create({ text = tostring(err), timeout = 10000 }) end
 
 hl.config({
     gestures = {
@@ -360,4 +363,10 @@ hl.layer_rule({
 })
 
 -- Private extras for this computer, if there are any
-pcall(dofile, os.getenv("HOME") .. "/.config/hypr-local.lua")
+local extra = os.getenv("HOME") .. "/.config/hypr-local.lua"
+local f = io.open(extra)
+if f then
+    f:close()
+    local ok, err = pcall(dofile, extra)
+    if not ok then hl.notification.create({ text = tostring(err), timeout = 10000 }) end
+end
