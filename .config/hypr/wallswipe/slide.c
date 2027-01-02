@@ -140,7 +140,7 @@ struct wl_proxy *wl_proxy_marshal_flags(struct wl_proxy *p, uint32_t op, const s
   X(PFNGLGETINTEGERVPROC, glGetIntegerv) X(PFNGLGENBUFFERSPROC, glGenBuffers) X(PFNGLBINDBUFFERPROC, glBindBuffer) \
   X(PFNGLBUFFERDATAPROC, glBufferData) X(PFNGLREADPIXELSPROC, glReadPixels) X(PFNGLPIXELSTOREIPROC, glPixelStorei) \
   X(PFNGLBINDFRAMEBUFFERPROC, glBindFramebuffer) X(PFNGLMAPBUFFERRANGEPROC, glMapBufferRange) \
-  X(PFNGLUNMAPBUFFERPROC, glUnmapBuffer)
+  X(PFNGLUNMAPBUFFERPROC, glUnmapBuffer) X(PFNGLGETBUFFERPARAMETERIVPROC, glGetBufferParameteriv)
 #define DECLARE(type, name) static type name##_;
 GL(DECLARE)
 
@@ -214,7 +214,9 @@ static int live_ask(EGLDisplay d, EGLSurface s, int *w, int *h) {
   glGetIntegerv_(GL_PACK_SKIP_ROWS, &skip_y);
   if (!buffer) glGenBuffers_(1, &buffer);
   glBindBuffer_(GL_PIXEL_PACK_BUFFER, buffer);
-  glBufferData_(GL_PIXEL_PACK_BUFFER, (GLsizeiptr)*w * *h * 4, NULL, GL_STREAM_READ);
+  GLint size = 0; /* kept from picture to picture: a new one each time costs kernel time */
+  glGetBufferParameteriv_(GL_PIXEL_PACK_BUFFER, GL_BUFFER_SIZE, &size);
+  if (size != *w * *h * 4) glBufferData_(GL_PIXEL_PACK_BUFFER, (GLsizeiptr)*w * *h * 4, NULL, GL_STREAM_READ);
   glBindFramebuffer_(GL_READ_FRAMEBUFFER, 0);
   glPixelStorei_(GL_PACK_ALIGNMENT, 4);
   glPixelStorei_(GL_PACK_ROW_LENGTH, 0);

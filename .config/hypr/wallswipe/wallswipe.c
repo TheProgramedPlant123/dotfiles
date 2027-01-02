@@ -43,7 +43,7 @@ typedef struct {
   gboolean bad;
 } Pic;
 
-#define REST_ON_BATTERY 0 /* 1: videos and web wallpapers freeze on battery */
+#define REST_IN_SAVER 1 /* 1: live wallpapers freeze in power saver mode */
 #define CALM 6 /* s: at login everything starts at once; load neighbours after that */
 
 static struct {
@@ -287,17 +287,6 @@ static void save(gpointer data, gpointer unused) {
   g_object_unref(from);
   g_object_unref(to);
   g_free(tmp);
-
-  /* the lock screen's colour, like wallpaper-picker.sh does */
-  guint64 sum[3] = {0, 0, 0}, n = (guint64)s->w * s->h;
-  for (guint64 i = 0; i < n; i++)
-    for (int c = 0; c < 3; c++) sum[c] += s->px[i * 4 + c];
-  char *edit = g_strdup_printf("s/color = rgb([0-9A-Fa-f]\\{6\\})/color = rgb(%02X%02X%02X)/g",
-                               (int)(sum[0] / n), (int)(sum[1] / n), (int)(sum[2] / n));
-  char *lock = g_build_filename(g_get_home_dir(), ".config/hypr/hyprlock.conf", NULL);
-  if (g_file_test(lock, G_FILE_TEST_EXISTS)) run((const char *[]){"sed", "-i", edit, lock, NULL});
-  g_free(lock);
-  g_free(edit);
 
   g_free(s->path);
   g_free(s->px);
@@ -723,20 +712,21 @@ static void on_steam(GFileMonitor *m, GFile *f, GFile *other, GFileMonitorEvent 
   library_id = g_timeout_add_seconds(10, library, NULL); /* when the downloads have calmed down */
 }
 
-static void on_power(GDBusProxy *power, GVariant *changed, char **gone, gpointer data) {
-  GVariant *v = g_dbus_proxy_get_cached_property(power, "OnBattery");
-  if (!v) return;
-  player_battery(REST_ON_BATTERY && g_variant_get_boolean(v));
-  g_variant_unref(v);
+/* power-profiles-daemon's mode; without it, it is never power saver */
+static void on_power(GDBusProxy *power) {
+  GVariant *v = g_dbus_proxy_get_cached_property(power, "ActiveProfile");
+  player_saver(REST_IN_SAVER && v && !strcmp(g_variant_get_string(v, NULL), "power-saver"));
+  if (v) g_variant_unref(v);
 }
 
 static void power_open(void) {
   GDBusProxy *power = g_dbus_proxy_new_for_bus_sync(
-      G_BUS_TYPE_SYSTEM, G_DBUS_PROXY_FLAGS_NONE, NULL, "org.freedesktop.UPower", "/org/freedesktop/UPower",
-      "org.freedesktop.UPower", NULL, NULL);
-  if (!power) return; /* then it is never on battery */
+      G_BUS_TYPE_SYSTEM, G_DBUS_PROXY_FLAGS_NONE, NULL, "org.freedesktop.UPower.PowerProfiles",
+      "/org/freedesktop/UPower/PowerProfiles", "org.freedesktop.UPower.PowerProfiles", NULL, NULL);
+  if (!power) return;
   g_signal_connect(power, "g-properties-changed", G_CALLBACK(on_power), NULL);
-  on_power(power, NULL, NULL, NULL);
+  g_signal_connect(power, "notify::g-name-owner", G_CALLBACK(on_power), NULL); /* it started or stopped */
+  on_power(power);
 }
 
 static void share_open(void) {

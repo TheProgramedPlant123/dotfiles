@@ -17,4 +17,4 @@ void player_hold(gboolean on);                         /* freeze it while a swip
  * windows and their titles; it drops one that has left 1 MB of that unread, and
  * a frozen one reads nothing. This wakes them for a moment to catch up. */
 gboolean player_breathe(gpointer unused);
-void player_battery(gboolean on); /* on battery videos and web pages freeze, or don't start; scenes go on */
+void player_saver(gboolean on); /* in power saver mode live wallpapers freeze, or don't start */

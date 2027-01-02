@@ -6,7 +6,7 @@
     "margin-right": 12,    // gap on the right
     "modules-left": ["clock"],          // time and date
     "modules-center": ["cffi/wsbubble"],
-    "modules-right": ["tray", "bluetooth", "network", "battery", "pulseaudio", "custom/power"],
+    "modules-right": ["tray", "bluetooth", "network", "custom/saver", "battery", "pulseaudio", "custom/power"],
 
     "custom/dashboard": {
         "format": "󰕮 ",
@@ -66,7 +66,15 @@
         "on-click": "~/.config/waybar/network.sh",  // network menu in a small terminal
     },
 
+    // A leaf: click to switch power saver mode on or off (live wallpapers freeze in it)
+    "custom/saver": {
+        "exec": "~/.config/waybar/saver.sh",
+        "return-type": "json",
+        "on-click": "~/.config/waybar/saver.sh toggle",
+    },
+
     "battery": {
+        "bat": "BAT0",
         "states": {
             "good": 85,
             "warning": 30,

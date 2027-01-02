@@ -27,6 +27,7 @@ window#waybar {
 #tray,
 #bluetooth,
 #network,
+#custom-saver,
 #battery,
 #pulseaudio,
 #clock {
@@ -46,6 +47,7 @@ window#waybar {
 #custom-dashboard:hover,
 #bluetooth:hover,
 #network:hover,
+#custom-saver:hover,
 #battery:hover,
 #pulseaudio:hover,
 #clock:hover {
@@ -119,9 +121,15 @@ window#waybar {
     color: #ff453a;
 }
 #pulseaudio.muted,
+#custom-saver.off,
 #bluetooth.off,
 #bluetooth.disabled {
     color: rgba(255, 255, 255, 0.40);
+}
+
+/* power saver is on */
+#custom-saver.on {
+    color: #30d158;
 }
 
 /* The little labels that show when you point at something */
@@ -156,6 +164,7 @@ tooltip label {
 #tray-more,
 #bluetooth,
 #network,
+#custom-saver,
 #battery,
 #pulseaudio,
 #custom-power {
@@ -165,6 +174,7 @@ tooltip label {
 #tray-more,
 #bluetooth,
 #network,
+#custom-saver,
 #custom-power {
     font-size: 16px;
 }

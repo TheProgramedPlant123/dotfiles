@@ -24,7 +24,7 @@ typedef struct {
   GPid pid;       /* also its process group; 0 = it failed */
   int fd;         /* to slide.c, which hides and shows it */
   guint io, wait;
-  gboolean web, scene;
+  gboolean web;
   gboolean obeys; /* slide.c is there */
   gboolean drawn, shown;
   int moving;     /* hides and shows under way; it can't be frozen then */
@@ -36,7 +36,7 @@ static struct {
   void (*cover)(gboolean);
   char *want, *near[2]; /* stills: the one to see, and its neighbours */
   GPtrArray *all;       /* Play */
-  gboolean covering, held, battery;
+  gboolean covering, held, saver;
   gboolean trusted, blind; /* slide.c has worked, or doesn't */
   guint delay;
 } P;
@@ -77,8 +77,8 @@ static void stop(Play *p) {
   g_free(p);
 }
 
-/* videos and web pages rest on battery; scenes hardly cost anything */
-static gboolean resting(gboolean scene) { return P.battery && !scene; }
+/* every live wallpaper rests in power saver mode, scenes too */
+static gboolean resting(void) { return P.saver; }
 
 /* show or hide it, freeze it or let it go on */
 static void apply(Play *p) {
@@ -89,7 +89,7 @@ static void apply(Play *p) {
     if (send(p->fd, see ? "S" : "H", 1, MSG_NOSIGNAL | MSG_DONTWAIT) == 1) p->moving++;
   }
   p->shown = see;
-  gboolean go = p->moving || (see && !P.held && !resting(p->scene));
+  gboolean go = p->moving || (see && !P.held && !resting());
   kill(-p->pid, go ? SIGCONT : SIGSTOP);
 }
 
@@ -231,14 +231,12 @@ static char *folder(int *slot) { /* an empty one that no other player uses */
 /* FALSE: there is nothing to start, or not now */
 static gboolean start(const char *still) {
   char **line = about(still);
-  gboolean scene = line && !strcmp(line[0], "scene");
-  if (!line || resting(scene)) { /* player_battery() starts it later */
+  if (!line || resting()) { /* player_saver() starts it later */
     g_strfreev(line);
     return FALSE;
   }
   Play *p = g_new0(Play, 1);
   p->still = g_strdup(still);
-  p->scene = scene;
   p->web = !strcmp(line[0], "web");
   p->fd = -1;
   g_ptr_array_add(P.all, p);
@@ -383,8 +381,8 @@ gboolean player_breathe(gpointer unused) {
   return G_SOURCE_CONTINUE;
 }
 
-void player_battery(gboolean on) {
-  P.battery = on;
+void player_saver(gboolean on) {
+  P.saver = on;
   apply_all();
   if (!on) later();
 }

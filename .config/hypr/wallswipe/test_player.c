@@ -80,7 +80,7 @@ static char state(int pid) { /* T = frozen, 0 = gone */
   return c == 'Z' ? 0 : c;
 }
 static void begin(void) {
-  player_battery(FALSE); player_hold(FALSE); player_show(NULL); player_near(NULL, NULL); wait_ms(100);
+  player_saver(FALSE); player_hold(FALSE); player_show(NULL); player_near(NULL, NULL); wait_ms(100);
   g_unlink(logf); g_unlink(movef); covers = 0;
   g_assert_false(covered);
 }
@@ -135,7 +135,7 @@ static void test_fail(void) {
   wait_ms(1500);
   g_assert_false(covered);
   g_assert_cmpint(starts(&pid, what), ==, 1); /* no endless retrying */
-  player_battery(TRUE); player_battery(FALSE);
+  player_saver(TRUE); player_saver(FALSE);
   wait_ms(500);
   g_assert_cmpint(starts(&pid, what), ==, 1);
   player_show(still("5", "later")); /* dies while playing */
@@ -152,22 +152,22 @@ static void test_fail(void) {
 static void test_battery(void) {
   int pid = 0; char what[32] = "";
   begin();
-  player_battery(TRUE);
+  player_saver(TRUE);
   player_show(still("7", "film"));
   wait_ms(700);
   g_assert_cmpint(starts(&pid, what), ==, 0); /* the still is enough */
   g_assert_cmpint(covers, ==, 0);
-  player_battery(FALSE);
+  player_saver(FALSE);
   wait_ms(450);
   g_assert_cmpint(starts(&pid, what), ==, 1);
-  player_battery(TRUE); /* unplugged while loading: draws first, then freezes */
+  player_saver(TRUE); /* unplugged while loading: draws first, then freezes */
   wait_ms(700);
   g_assert_false(covered);
   g_assert_cmpint(state(pid), ==, 'T');
   player_hold(TRUE); player_hold(FALSE); /* a cancelled swipe doesn't wake it */
   wait_ms(60);
   g_assert_cmpint(state(pid), ==, 'T');
-  player_battery(FALSE);
+  player_saver(FALSE);
   wait_ms(60);
   g_assert_cmpint(state(pid), ==, 'S');
   player_hold(TRUE);
@@ -177,33 +177,25 @@ static void test_battery(void) {
   wait_ms(200);
   g_assert_cmpint(state(pid), ==, 0);
 }
-static void test_battery_scene(void) { /* light enough to go on */
+static void test_battery_scene(void) { /* scenes rest on battery like the others */
   int pid = 0; char what[32] = "";
   begin();
-  player_battery(TRUE);
+  player_saver(TRUE);
   player_show(still("1", "one"));
+  wait_ms(700);
+  g_assert_cmpint(starts(&pid, what), ==, 0); /* the still is enough */
+  player_saver(FALSE); /* plugged in: it plays */
   wait_ms(1100);
   g_assert_cmpint(starts(&pid, what), ==, 1);
   g_assert_false(covered);
   g_assert_cmpint(state(pid), ==, 'S');
-  player_battery(FALSE); player_battery(TRUE);
-  wait_ms(60);
-  g_assert_cmpint(state(pid), ==, 'S');
-  player_hold(TRUE); /* a swipe still freezes it */
+  player_saver(TRUE); /* unplugged: it freezes */
   wait_ms(60);
   g_assert_cmpint(state(pid), ==, 'T');
-  player_hold(FALSE);
+  player_saver(FALSE); /* and goes on, without a new start */
   wait_ms(60);
   g_assert_cmpint(state(pid), ==, 'S');
-  player_show(still("7", "film")); /* on to a video: only its still */
-  player_near(NULL, NULL);
-  wait_ms(700);
   g_assert_cmpint(starts(&pid, what), ==, 1);
-  g_assert_cmpint(state(pid), ==, 0);
-  player_battery(FALSE); /* plugged in: it plays */
-  wait_ms(500);
-  g_assert_cmpint(starts(&pid, what), ==, 2);
-  g_assert_cmpstr(what, ==, "film");
 }
 static void test_near(void) { /* the neighbours wait, loaded and frozen */
   int pid = 0; char what[32] = "";
@@ -241,14 +233,13 @@ static void test_near(void) { /* the neighbours wait, loaded and frozen */
 static void test_near_odd(void) {
   int pid = 0; char what[32] = "";
   begin();
-  player_battery(TRUE); /* no videos then; they load when plugged in */
+  player_saver(TRUE); /* nothing loads then; they do when plugged in */
   player_show("/home/x/normal.png");
   player_near(still("7", "film"), still("1", "one"));
   wait_ms(700);
-  g_assert_cmpint(starts(&pid, what), ==, 1);
-  g_assert_cmpstr(what, ==, "one");
+  g_assert_cmpint(starts(&pid, what), ==, 0);
   g_assert_cmpint(covers, ==, 0);
-  player_battery(FALSE);
+  player_saver(FALSE);
   wait_ms(600);
   g_assert_cmpint(state(running("film")), ==, 'T');
   g_assert_cmpstr(moves(), ==, "");
